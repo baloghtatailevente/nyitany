@@ -1,0 +1,156 @@
+# Nyitány
+
+Bálok és rendezvények jelentkezői, befizetései, ülésrendje és beléptetése egy helyen.
+
+- **Jelentkezések és befizetések**: foglalás, részletfizetés, „Befizette” gomb, lemondás és visszaállítás.
+- **Egyedi űrlap** eseményenként: te döntöd el, mit kérsz be (menü, allergia, osztály stb.).
+- **Nyilvános jelentkezési oldal**: a vendégek maguk jelentkeznek egy linken, és azonnal visszaigazolást kapnak.
+- **Ülésrend** két nézetben (grafikus és lista), ugyanazokkal az adatokkal. Csoportot is egyben ültethetsz.
+- **QR-kódos belépő**: minden vendég saját kódot kap e-mailben. A bejáratnál a Beléptetés fülre lépve magától elindul az élő kamerakép, és a QR-kódot a keretbe tartva azonnal beléptet; fotóval vagy kézi beírással is megy.
+- **Beléptetés hálózat nélkül is**: a vendéglista a telefonra kerül, és ha elmegy a net, a beléptetés ugyanúgy megy tovább; a kapcsolat visszatértekor magától szinkronizál.
+- **Jegytípusonkénti keret**: beállíthatod, hány darab adható el egy-egy jegyből (például 20 diákjegy).
+- **Tömeges műveletek**: a jelentkezéseket kijelölve egyszerre mondhatod le, állíthatod vissza, vagy küldheted ki nekik a bál előtti levelet.
+- **Automatikus ülésrend**: egy gombbal leülteti azokat, akiknek még nincs helyük, a foglalásokat lehetőleg egy asztalnál tartva.
+- **Nyomtatható ülésrend**: asztalonkénti névsor pipálható oszloppal, és kitehető asztalkártyák.
+- **E-mail**: automatikus visszaigazolás, és bál előtti levél mindenkinek a saját nevével, asztalával és QR-kódjával.
+- **Excel export** mindenről, az ülésrend külön is exportálható.
+- **Szerepkörök**: adminisztrátor, valamint eseményenként szerkesztő vagy beléptető segéd.
+- **Napló**: ki, mikor, mit csinált.
+- **Adatvédelem**: hozzájárulás a jelentkezésnél, és automatikus anonimizálás a bál után.
+- **Telefonon is használható**: a teljes felület működik telefonon és tableten, a listák kártyákká rendeződnek, a menü felső szalaggá alakul.
+
+## Indítás Dockerrel
+
+1. Telepítsd a [Docker Desktopot](https://www.docker.com/products/docker-desktop/) (Windows, Mac) vagy a Docker Engine-t (Linux).
+2. Csomagold ki a mappát. A mappában másold le a `.env.example` fájlt `.env` néven, és töltsd ki legalább ezeket:
+   - `DB_PASSWORD`: az adatbázis jelszava (találj ki egy hosszút);
+   - `ADMIN_EMAIL` és `ADMIN_PASSWORD`: ezzel lépsz be először.
+3. Nyiss egy terminált a mappában, és indítsd el:
+
+   ```
+   docker compose up -d --build
+   ```
+
+4. Nyisd meg: **http://localhost:3000**, és lépj be az admin adataiddal.
+
+Az első indítás pár percig tarthat, mert a Docker letölti a szükséges részeket. Leállítás: `docker compose down`. Ez az adatokat nem törli, azok a `pgdata` kötetben maradnak.
+
+## E-mail küldés
+
+Amíg nem adsz meg SMTP-t, a levelek **nem mennek ki a vendégeknek**. Ehelyett a beépített tesztpostafiókba érkeznek, ami a **http://localhost:8025** címen nézhető meg. Így biztonságosan kipróbálhatod a sablonokat.
+
+Éles küldéshez írd be a `.env` fájlba a levelezőszolgáltatód adatait (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`), majd indítsd újra: `docker compose up -d`.
+
+- **Gmail**: kis létszámra jó (napi kb. 500 levél). Kétlépcsős azonosítás után kell egy *alkalmazásjelszó*.
+- **Saját domain vagy levélküldő szolgáltató** (pl. Brevo, Mailjet): nagyobb létszámnál ez ajánlott, mert így kevésbé kerülnek a levelek a spambe. Állítsd be a domainhez az SPF és DKIM rekordot a szolgáltató leírása szerint.
+
+Az E-mail lap *Elküldött levelek* listája minden levélről mutatja, hogy elment-e, és ha nem, mi volt a hiba.
+
+## Élő kamerás beléptetés és HTTPS
+
+A böngészők csak biztonságos (HTTPS) kapcsolaton engedik az élő kamerát. A `localhost` cím kivétel, így ugyanazon a gépen azonnal működik. Telefonról viszont csak HTTPS-en.
+
+- **HTTPS nélkül** nem ad a böngésző élő kameraképet. Ilyenkor a *QR-kód beolvasása fotóval* gomb lép a helyére: a telefon kamerájával lefotózod, és a rendszer beolvassa.
+- **Saját domainnel**: irányítsd a domaint (pl. `nyitany.example.hu`) a szerver IP-címére, majd a `.env`-ben állítsd be:
+  ```
+  DOMAIN=nyitany.example.hu
+  COOKIE_SECURE=true
+  TRUST_PROXY=true
+  ```
+  Ezután indítsd így: `docker compose --profile https up -d`. A Caddy automatikusan kér és megújít ingyenes tanúsítványt. A jelentkezési link ilyenkor `https://nyitany.example.hu/j/esemeny-neve` lesz.
+
+A bál napján elég, ha a beléptetők telefonon megnyitják az oldalt, belépnek, és a Beléptetés lapon elindítják a kamerát. Több telefon is dolgozhat egyszerre. Ha valakit kétszer olvasnak be, a rendszer jelez.
+
+## Beléptetés gyenge hálózaton
+
+A bál napján a bejáratnál gyakran rossz a wifi, ezért a beléptetés hálózat nélkül is működik.
+
+- Lépj be a telefonon **egyszer, működő hálózaton**, és nyisd meg az esemény *Beléptetés* lapját. Ekkor a vendéglista (név, belépőkód, jegytípus, asztal, hátralék) lekerül a készülékre. E-mail cím és űrlapválaszok nem kerülnek le.
+- Ha elmegy a net, a beléptetés ugyanúgy megy: a rendszer helyben ellenőrzi a kódot, és sorba teszi a beléptetést. A lap tetején sárga sáv írja, hány beléptetés vár kiküldésre.
+- Amikor a kapcsolat visszajön, a sor magától kimegy; a *Kiküldés most* gombbal kézzel is indíthatod. A naplóba is bekerül.
+- **Amíg van kiküldetlen beléptetés, ne lépj ki**: a rendszer ilyenkor nem is enged kilépni, mert a kilépés törölné a helyi adatokat.
+- A felület offline újratöltéséhez **HTTPS vagy localhost** kell (ez a böngésző feltétele). HTTP-n a beléptetés addig működik offline, amíg a lapot nyitva hagyod.
+- **Több telefon esetén** figyelj arra, hogy offline nem látják egymást: ha ugyanazt a vendéget két készülék is beolvassa, a szinkronizáláskor derül ki, és a rendszer jelzi. A bejáratnál érdemes elosztani, ki melyik sort viszi.
+
+## Szerepkörök
+
+| Szerepkör | Mit tud |
+|---|---|
+| Adminisztrátor | Mindent: esemény létrehozása, másolása és törlése, beállítások, felhasználók, anonimizálás |
+| Segéd, szerkesztő (eseményenként) | Jelentkezés, befizetés, ülésrend, beléptetés, bál előtti levél kiküldése |
+| Segéd, beléptető (eseményenként) | Csak a Beléptetés lap |
+
+Segédet a *Felhasználók* oldalon veszel fel, és az esemény *Beállítások* lapján rendeled hozzá. A kezdő jelszót te adod meg, belépés után a *Jelszó* gombbal megváltoztathatja.
+
+## Mentés és visszaállítás
+
+Mentés egy fájlba (érdemes rendszeresen, és a bál előtt mindenképp):
+
+```
+docker compose exec db pg_dump -U nyitany nyitany > mentes-2026-12-01.sql
+```
+
+Visszaállítás üres adatbázisba:
+
+```
+docker compose exec -T db psql -U nyitany nyitany < mentes-2026-12-01.sql
+```
+
+## Frissítés
+
+Ha új verziót kapsz, cseréld le a fájlokat (a `.env`-et hagyd meg), majd futtasd: `docker compose up -d --build`. Az adatbázis-séma magától frissül.
+
+## Adatvédelem
+
+- A nyilvános jelentkezés csak az adatkezelési hozzájárulás bejelölésével küldhető el. A szövegét az esemény beállításainál írhatod át.
+- A bál után a beállított napok elteltével (alapból 30) a rendszer magától anonimizálja a vendégek nevét és megadott adatait, és törli a kiküldött levelek listáját. A befizetési összegek és a statisztika megmaradnak. Ugyanez kézzel is elindítható.
+- A jelszavakat a rendszer csak titkosított (scrypt) formában tárolja.
+
+## Ha valami nem működik
+
+- **Nem indul**: `docker compose logs app` megmutatja a hibát. Gyakori ok a hiányzó `DB_PASSWORD` vagy egy már foglalt 3000-es port (ilyenkor állítsd át az `APP_PORT`-ot).
+- **Nem tudok belépni az első alkalommal**: az admin csak akkor jön létre, ha az adatbázis még üres, és az `ADMIN_PASSWORD` legalább 8 karakter. Javítsd a `.env`-et, majd: `docker compose down -v && docker compose up -d --build`. Vigyázat: a `-v` az összes adatot törli, csak az első beállításkor használd.
+- **Nem mennek ki a levelek**: nézd meg az E-mail lapon a hibaüzenetet, és ellenőrizd az SMTP-adatokat.
+- **Az Excel export vagy a QR-kód nem jelenik meg**: ezek a böngészőben töltődnek be az internetről, ezért kell hozzájuk internetkapcsolat.
+
+## Felépítés
+
+```
+db/schema.sql        adatbázis-séma (induláskor automatikusan lefut)
+src/server.js        HTTP szerver, belépés, biztonsági fejlécek
+src/api.js           minden API-végpont és jogosultság
+src/mail.js          e-mail küldés QR-kóddal (SMTP)
+public/              a felület (app.js) és a nyilvános jelentkezési oldal (j.js)
+public/offline.js    a bejárati vendéglista és a beléptetési sor a böngészőben
+public/sw.js         service worker: a felület offline is betöltődik
+public/vendor/       helyben tárolt QR-olvasó (offline is kell)
+public/theme.js      világos/sötét téma
+test/api.test.js     végponttól végpontig tartó teszt
+test/ui.smoke.js     böngészős füstteszt (Playwright)
+test/ui.features.js  böngészős teszt a keretre, tömeges műveletekre,
+                     automatikus és nyomtatható ülésrendre, offline beléptetésre
+test/ui.resp.js      reszponzív ellenőrzés több képernyőszélességen
+test/seed.js         tesztadat felvétele az API-n át (az ui.resp.js ezt használja)
+```
+
+A böngészős tesztekhez futnia kell egy szervernek, és kell a Playwright:
+
+```
+BASE=http://localhost:3998 node test/ui.smoke.js
+```
+
+A reszponzív ellenőrzéshez előbb tesztadat kell. A `seed.js` **üres adatbázist**
+vár (a szerver frissen indított, még eseménytelen állapotát):
+
+```
+BASE=http://localhost:3998 node test/seed.js && BASE=http://localhost:3998 node test/ui.resp.js
+```
+
+Megkeresi a kilógó, egymásra csúszó és a dobozukból kifolyó feliratokat, az oldalra
+görgő táblázatokat, a túl kicsi betűs mezőket és a túl kicsi koppintófelületeket.
+Alapból 360, 390, 768 és 1024 pixel szélességen fut; a `WIDTHS` környezeti változóval
+más szélességek is megadhatók. Képernyőképeket ment, és hibánál nem nulla kóddal lép ki.
+
+Docker nélkül is futtatható, ha van Node.js 20+ és PostgreSQL 14+: `npm install`, majd `DATABASE_URL=postgres://... ADMIN_EMAIL=... ADMIN_PASSWORD=... npm start`.
+
+Tesztek futtatása egy **üres** tesztadatbázison: `DATABASE_URL=postgres://.../nyitany_test npm test`

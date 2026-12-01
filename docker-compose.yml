@@ -1,0 +1,66 @@
+# Nyitány: alkalmazás + PostgreSQL + Mailpit (tesztlevelezés).
+# Indítás: docker compose up -d --build    (előtte másold a .env.example fájlt .env néven, és töltsd ki)
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nyitany
+      POSTGRES_USER: nyitany
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Állítsd be a DB_PASSWORD értékét a .env fájlban}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nyitany -d nyitany"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://nyitany:${DB_PASSWORD}@db:5432/nyitany
+      PORT: 3000
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_NAME: ${ADMIN_NAME:-Adminisztrátor}
+      # Ha nincs megadva SMTP, a levelek a Mailpitbe mennek (http://localhost:8025), nem a valódi címzettekhez.
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      MAIL_FROM: ${MAIL_FROM:-Nyitány <nyitany@localhost>}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+
+  # HTTPS a saját domainhez (kell az élő kamerás QR-beolvasáshoz telefonon).
+  # Indítás: docker compose --profile https up -d   (a DOMAIN legyen beállítva a .env-ben)
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on: [app]
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to app:3000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddydata:/data
+
+volumes:
+  pgdata:
+  caddydata:

@@ -1,0 +1,137 @@
+'use strict';
+const nodemailer = require('nodemailer');
+const QRCode = require('qrcode');
+const db = require('./db');
+const { ft, huDate } = require('./util');
+
+const SMTP_HOST = process.env.SMTP_HOST || '';
+const SMTP_PORT = Number(process.env.SMTP_PORT || 587);
+const MAIL_FROM = process.env.MAIL_FROM || 'Nyitány <nyitany@localhost>';
+
+let transport = null;
+const testSent = [];
+if (SMTP_HOST === 'test') {
+  // csak automata tesztekhez: a leveleket memóriában tartja (a "fail" szót tartalmazó címet elutasítja)
+  transport = { sendMail: async (m) => { if (String(m.to.address).includes('fail')) throw new Error('SMTP elutasította'); testSent.push(m); return {}; } };
+} else if (SMTP_HOST) {
+  transport = nodemailer.createTransport({
+    host: SMTP_HOST,
+    port: SMTP_PORT,
+    secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : SMTP_PORT === 465,
+    auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS || '' } : undefined,
+  });
+}
+
+const VARS = ['név', 'esemény', 'dátum', 'helyszín', 'asztal', 'jegyek', 'fizetendő', 'befizetve', 'hátralék', 'kód'];
+const fill = (s, v) => String(s).replace(/\{([^}]+)\}/g, (m, k) => (k in v ? v[k] : m));
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/** A sablonváltozók egy vendégre. ctx: {event, reg, guests, tts, tables, paid} */
+function vars(ctx, guest) {
+  const { event, guests, tts, tables, paid } = ctx;
+  const tName = (id) => (tts.find((t) => t.id === id) || {}).name || '';
+  const price = (id) => (tts.find((t) => t.id === id) || {}).price || 0;
+  const total = guests.reduce((s, g) => s + price(g.ticket_type_id), 0);
+  const isBooker = guests[0] && guests[0].id === guest.id;
+  const table = tables.find((t) => t.id === guest.table_id);
+  return {
+    'név': guest.name,
+    'esemény': event.name,
+    'dátum': huDate(event.event_date) + (event.event_time ? ', ' + event.event_time : ''),
+    'helyszín': event.venue,
+    'asztal': table ? table.name : 'az ülésrend még készül',
+    'jegyek': isBooker ? guests.map((g) => `${g.name} (${tName(g.ticket_type_id)})`).join(', ') : tName(guest.ticket_type_id),
+    'fizetendő': ft(total),
+    'befizetve': ft(paid),
+    'hátralék': ft(Math.max(0, total - paid)),
+    'kód': guest.code,
+  };
+}
+
+async function loadCtx(regId) {
+  const reg = await db.one('SELECT * FROM registrations WHERE id=$1', [regId]);
+  if (!reg) return null;
+  const event = await db.one('SELECT * FROM events WHERE id=$1', [reg.event_id]);
+  const guests = await db.q('SELECT * FROM guests WHERE registration_id=$1 ORDER BY pos', [regId]);
+  const tts = await db.q('SELECT id, name, price FROM ticket_types WHERE event_id=$1', [reg.event_id]);
+  const tables = await db.q('SELECT id, name FROM seat_tables WHERE event_id=$1', [reg.event_id]);
+  const p = await db.one('SELECT COALESCE(SUM(amount),0)::int AS s FROM payments WHERE registration_id=$1', [regId]);
+  return { event, reg, guests, tts, tables, paid: Number(p.s) };
+}
+
+async function deliver(row, guest, subject, text, eventName) {
+  if (!transport) {
+    await db.run(`UPDATE emails_sent SET status='failed', error=$2 WHERE id=$1`, [row.id, 'Nincs beállítva SMTP szerver (SMTP_HOST)']);
+    return false;
+  }
+  try {
+    const png = await QRCode.toBuffer(guest.code, { width: 360, margin: 1 });
+    const html = `<!doctype html><html><body style="margin:0;background:#f6eef1;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;color:#1d1318">
+<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden">
+<div style="background:#7a1f3d;color:#ffffff;padding:18px 24px;font:bold 22px Georgia,serif">${esc(eventName)}</div>
+<div style="padding:22px 24px;font-size:15px;line-height:1.6">${esc(text).replace(/\n/g, '<br>')}
+<div style="margin-top:20px;padding:14px;border:1px dashed #d9c3cb;border-radius:12px;text-align:center">
+<img src="cid:qr@nyitany" width="180" height="180" alt="QR-kód: ${esc(guest.code)}" style="display:block;margin:0 auto">
+<div style="margin-top:8px;font:bold 16px monospace">${esc(guest.code)}</div></div></div></div></body></html>`;
+    await transport.sendMail({
+      from: MAIL_FROM,
+      to: { name: guest.name, address: row.to_email },
+      subject,
+      text: `${text}\n\nBelépőkód: ${guest.code}`,
+      html,
+      attachments: [{ filename: `belepo-${guest.code}.png`, content: png, cid: 'qr@nyitany' }],
+    });
+    await db.run(`UPDATE emails_sent SET status='sent', error=NULL WHERE id=$1`, [row.id]);
+    return true;
+  } catch (err) {
+    console.error('E-mail hiba:', err.message);
+    await db.run(`UPDATE emails_sent SET status='failed', error=$2 WHERE id=$1`, [row.id, String(err.message).slice(0, 500)]);
+    return false;
+  }
+}
+
+/**
+ * Sablon kiküldése egy jelentkezés megadott vendégeinek (alapból a foglalónak).
+ * Visszaadja a címzettek számát; a tényleges küldés a háttérben történik.
+ */
+async function sendTemplate(regId, template, sentBy, guestIds = null) {
+  const ctx = await loadCtx(regId);
+  if (!ctx) return 0;
+  const targets = (guestIds ? ctx.guests.filter((g) => guestIds.includes(g.id)) : ctx.guests.slice(0, 1))
+    .filter((g) => g.answers && g.answers.email);
+  const subjT = template === 'pre' ? ctx.event.mail_pre_subject : ctx.event.mail_confirm_subject;
+  const bodyT = template === 'pre' ? ctx.event.mail_pre_body : ctx.event.mail_confirm_body;
+  const jobs = [];
+  for (const g of targets) {
+    const v = vars(ctx, g);
+    const subject = fill(subjT, v).slice(0, 300);
+    const text = fill(bodyT, v);
+    const row = await db.one(
+      `INSERT INTO emails_sent (event_id, guest_id, to_email, to_name, subject, template, sent_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, to_email`,
+      [ctx.event.id, g.id, g.answers.email, g.name, subject, template, sentBy]
+    );
+    jobs.push(() => deliver(row, g, subject, text, ctx.event.name));
+  }
+  queue(jobs);
+  return targets.length;
+}
+
+// Egyszerű sor: egyszerre egy levél megy ki, hogy az SMTP szolgáltató ne fojtsa vissza.
+const pending = [];
+let running = false;
+function queue(jobs) {
+  pending.push(...jobs);
+  if (running) return;
+  running = true;
+  (async () => {
+    while (pending.length) {
+      const job = pending.shift();
+      try { await job(); } catch (e) { console.error(e); }
+    }
+    running = false;
+  })();
+}
+const idle = () => new Promise((r) => { const t = setInterval(() => { if (!running && !pending.length) { clearInterval(t); r(); } }, 50); });
+
+module.exports = { __sent: testSent, sendTemplate, VARS, fill, vars, smtpConfigured: () => !!transport, idle };

@@ -1,0 +1,581 @@
+/* VOICE   svájci munkaeszköz: csendes, pontos, minden ott van, ahol keresed
+   GRID    bal sáv + egy görgő hasáb; a tartalom szakaszokra bomlik, a szakaszt egy vékony fekete vonal nyitja
+   TYPE    Inter (Helvetica-utód), rövid skála, nagy táblázatos számok, nagybetűs szakaszcímkék
+   COLOUR  fehér vagy majdnem fekete alap, tinta, szürke; EGY piros jelzőszín: az aktív és a figyelmet kérő elem
+   FORM    szögletes, árnyék nélkül; dobozok helyett vonalak */
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#ffffff,#0f0f10);
+  --panel:light-dark(#ffffff,#0f0f10);
+  --soft:light-dark(#f4f4f4,#1a1a1c);
+  --rail:light-dark(#ffffff,#0f0f10);
+  --ink:light-dark(#111111,#f2f2f2);
+  --mut:light-dark(#6e6e6e,#9b9b9b);
+  --line:light-dark(#e5e5e5,#262628);
+  --line2:light-dark(#c9c9c9,#3c3c40);
+  --red:light-dark(#e2001a,#ff4d4d);
+  --wine:var(--ink);
+  --accent:var(--red);
+  --wink:var(--ink);
+  --blush:light-dark(#fdeeee,#2a1414);
+  --ok:light-dark(#0a7a4b,#4fd39a);
+  --okb:light-dark(#ecf6f1,#10261c);
+  --warn:light-dark(#a35c00,#f0b765);
+  --warnb:light-dark(#fdf4e7,#2e2210);
+  --bad:light-dark(#c4001a,#ff7a7a);
+  --badb:light-dark(#fdeeee,#2c1414);
+  --fl1:light-dark(#ececec,#232325);
+  --fl2:light-dark(#f6f6f6,#19191b);
+  --room:light-dark(#fafafa,#121214);
+  --r:2px;
+  --r2:2px;
+  --railw:224px;
+  --ctxh:72px;
+  --gut:clamp(16px,2.4vw,40px);
+}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Inter,"Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased;overflow-x:clip}
+h1,h2,h3{font-weight:600;line-height:1.1;letter-spacing:-.022em;margin:0;text-wrap:balance}
+h1{font-size:clamp(22px,2.1vw,28px)}
+h2{font-size:20px}
+/* szakaszcímke: kicsi, nagybetűs, ritkított */
+h3{font-size:11.5px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--mut);margin:28px 0 10px}
+p{margin:0}
+small,.sub{color:var(--mut);font-size:13px;line-height:1.5}
+b,strong{font-weight:600}
+button,input,select,textarea{font:inherit;color:inherit}
+.ic{width:16px;height:16px;flex:none}
+.num{font-variant-numeric:tabular-nums}
+
+/* ---------- lap váz ---------- */
+.shell{display:grid;grid-template-columns:var(--railw) minmax(0,1fr);min-height:100dvh}
+.colmain{min-width:0}
+.wrap{width:100%;max-width:1560px;margin-inline:auto;padding-inline:var(--gut)}
+.pad{padding-block:28px 64px}
+
+/* ---------- bal sáv ---------- */
+.rail{background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;position:sticky;top:0;height:100dvh;z-index:30}
+.railtop{padding:22px 20px 18px}
+.logo{font-size:17px;font-weight:700;letter-spacing:-.02em;color:var(--ink);text-decoration:none;display:flex;align-items:center;gap:9px}
+.logo i{width:12px;height:12px;background:var(--red);display:block;flex:none}
+.railmid{flex:1;overflow:auto;padding:0 12px 12px;scrollbar-width:thin}
+.railnav{display:flex;flex-direction:column}
+.railnav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;color:var(--mut);padding:0 8px 0 10px;min-height:34px;cursor:pointer;font-size:14px;position:relative}
+.railnav button:hover{color:var(--ink)}
+.railnav button.on{color:var(--ink);font-weight:600}
+.railnav button.on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;background:var(--red)}
+.railnav .cnt{margin-left:auto;font-size:12px;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
+.railnav .cnt.hot{color:var(--red);font-weight:600}
+.railev{margin:20px 0 6px;padding:14px 10px 0;border-top:1px solid var(--ink);display:grid;gap:3px}
+.railev small{font-size:10.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--mut);font-weight:600}
+.railev b{font-size:14px;font-weight:600;line-height:1.25;letter-spacing:-.01em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.railbot{border-top:1px solid var(--line);padding:12px;display:grid;gap:8px}
+.tbtn{display:flex;align-items:center;gap:9px;width:100%;background:none;border:0;color:var(--mut);padding:0 8px;min-height:32px;cursor:pointer;font-size:13px}
+.tbtn:hover{color:var(--ink)}
+.me{display:flex;align-items:center;gap:9px;min-width:0;padding:0 8px}
+.av{width:28px;height:28px;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-weight:600;font-size:11px;flex:none;letter-spacing:.02em}
+.mename{display:flex;flex-direction:column;line-height:1.25;font-weight:500;font-size:13px;min-width:0;overflow:hidden}
+.mename small{font-size:12px}
+.railacts{display:flex;gap:6px}
+.railacts .ghost{flex:1;padding:0 8px}
+
+/* ---------- ragadós tartalomfejléc ---------- */
+.ctx{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:var(--ctxh);
+  padding-inline:var(--gut);flex-wrap:wrap}
+.ctxt{min-width:0;display:grid;gap:3px}
+.ctxt h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctxt .sub{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctxt .sub b{color:var(--ink);font-weight:600}
+
+/* ---------- gombok ---------- */
+.btn,.ghost,.danger{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 15px;border-radius:var(--r);border:1px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:500;font-size:14px;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s,border-color .12s}
+.btn:hover{background:color-mix(in srgb,var(--ink) 82%,var(--bg))}
+.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.ghost:hover{border-color:var(--ink)}
+.danger{background:transparent;color:var(--bad);border-color:var(--line2)}
+.danger:hover{border-color:var(--bad);background:var(--badb)}
+.btn[disabled],.ghost[disabled]{opacity:.38;cursor:not-allowed}
+.sm{min-height:30px;padding:0 11px;font-size:13px}
+.link{background:none;border:0;color:var(--ink);cursor:pointer;padding:4px 0;font-weight:500;font-size:13px;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.link:hover{text-decoration-color:var(--ink)}
+.arrow::after{content:"→";margin-left:2px}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+
+/* ---------- űrlapok ---------- */
+input,select,textarea{font-size:15px;border:1px solid var(--line2);background:var(--bg);border-radius:var(--r);padding:6px 10px;min-height:36px;width:100%}
+textarea{min-height:200px;resize:vertical;line-height:1.55}
+input:focus,select:focus,textarea:focus{border-color:var(--ink);outline:none;box-shadow:inset 0 0 0 1px var(--ink)}
+input[readonly],textarea[readonly]{background:var(--soft);color:var(--mut)}
+label>span{display:block;font-size:12px;font-weight:500;color:var(--mut);margin-bottom:5px;overflow-wrap:break-word}
+.ck{display:flex;align-items:center;gap:9px;font-size:14px}
+.ck input{width:17px;height:17px;min-height:0;flex:none;accent-color:var(--ink)}
+.fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:14px}
+
+.tabs{display:flex}
+
+/* ---------- szakasz: vonallal nyit, kis címkével ---------- */
+.blk{border-top:1px solid var(--ink);padding-top:12px;margin-top:40px}
+.blk:first-child{margin-top:0}
+.blkh{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.blkh h3{margin:0;color:var(--ink)}
+.blkh .sub{font-size:12.5px}
+
+/* ---------- áttekintés: fej ---------- */
+.hero{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:8px 40px;align-items:end;padding-bottom:4px}
+.big{font-size:clamp(64px,8vw,112px);font-weight:600;letter-spacing:-.055em;line-height:.82;font-variant-numeric:tabular-nums}
+.big.red{color:var(--red)}
+.herot{display:grid;gap:6px;padding-bottom:4px}
+.herot h2{font-size:clamp(22px,2.2vw,30px);letter-spacing:-.025em}
+.herot .sub{font-size:14px}
+.share{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+
+/* ---------- számok (mutatók) ---------- */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));border-top:1px solid var(--ink)}
+.kpi{padding:14px 18px 16px 0;margin-right:18px;border-right:1px solid var(--line);background:none;border-top:0;border-bottom:0;border-left:0;text-align:left;color:inherit;display:grid;gap:4px;align-content:start}
+.kpi:last-child{border-right:0;margin-right:0}
+button.kpi{cursor:pointer}
+button.kpi:hover b{color:var(--red)}
+.kpi b{display:block;font-size:clamp(28px,2.8vw,38px);font-weight:600;letter-spacing:-.035em;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;margin:6px 0 2px;transition:color .12s}
+.kpi b em{font-style:normal;color:var(--mut);font-weight:500;font-size:.55em;letter-spacing:-.01em;margin-left:3px}
+.kpi span{font-size:11px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.09em}
+.kpi small{display:block;font-size:12.5px}
+.kpi .meter{height:2px;background:var(--fl1);margin-top:8px}
+.kpi .meter i{display:block;height:100%;background:var(--ink)}
+
+/* ---------- teendők ---------- */
+.todo{list-style:none;margin:0;padding:0;border-bottom:1px solid var(--line)}
+.todo li{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:14px;align-items:center;padding:13px 0;border-top:1px solid var(--line)}
+.todo li:first-child{border-top:0}
+.todo .mk{width:8px;height:8px;background:var(--line2);align-self:start;margin-top:7px}
+.todo .hi .mk{background:var(--red)}
+.todo .ok .mk{background:var(--ok)}
+.todo b{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.todo p{color:var(--mut);font-size:13px;margin-top:1px}
+.todo .acts{justify-content:flex-end}
+
+/* ---------- panelek (vonallal nyíló hasábok) ---------- */
+.g2{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px 48px;margin-top:40px;align-items:start}
+.panel{border-top:1px solid var(--ink);padding:12px 0 0;background:none}
+.panel h3{color:var(--ink)}
+.panel>h3:first-child{margin-top:0}
+.stl{display:grid;border-top:1px solid var(--line)}
+.stl button{display:flex;justify-content:space-between;align-items:center;gap:12px;background:none;border:0;border-bottom:1px solid var(--line);padding:0;min-height:40px;cursor:pointer;color:var(--ink);font-size:14px;text-align:left}
+.stl button b{font-size:16px;font-variant-numeric:tabular-nums}
+.stl button:hover b{color:var(--red)}
+.panel h2{font-size:22px;letter-spacing:-.025em;margin:6px 0 2px}
+.bigbar{display:flex;height:4px;overflow:hidden;background:var(--fl1);margin:14px 0 8px}
+.bigbar i{background:var(--ink);display:block}
+.legend{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--mut)}
+.legend b{white-space:nowrap;color:var(--ink);font-variant-numeric:tabular-nums}
+.rows{display:grid;gap:10px}
+.row{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) auto;gap:14px;align-items:center;font-size:14px}
+.row .tr{height:4px;background:var(--fl1);overflow:hidden}
+.row .tr i{display:block;height:100%;background:var(--ink)}
+.row .v{white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right;font-size:13px;color:var(--mut)}
+.row .v b{color:var(--ink)}
+.feed p{font-size:14px;padding:9px 0;border-bottom:1px solid var(--line)}
+.feed p:last-child{border-bottom:0}
+.feed small{display:block;font-size:12px;margin-top:1px}
+
+/* ---------- állapotjelek: pötty + szöveg ---------- */
+.badge{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:500;white-space:nowrap;color:var(--ink)}
+.badge::before{content:"";width:7px;height:7px;flex:none;background:var(--line2)}
+.b-fizetve::before{background:var(--ok)}
+.b-reszben::before{background:var(--warn)}
+.b-foglalt::before{background:var(--red)}
+.b-lemondva{color:var(--mut);text-decoration:line-through}
+.b-lemondva::before{background:transparent;border:1px solid var(--line2)}
+
+/* ---------- szűrősáv ---------- */
+.tool{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.tool input[type=search]{flex:1 1 260px;width:auto}
+.chips{display:flex;gap:0;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.chip{border:0;border-bottom:2px solid transparent;background:none;padding:0 14px 0 0;margin-right:18px;min-height:36px;cursor:pointer;font-size:13.5px;color:var(--mut);margin-bottom:-1px}
+.chip:hover{color:var(--ink)}
+.chip.on{color:var(--ink);border-bottom-color:var(--ink);font-weight:600}
+.chip b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+
+/* ---------- táblák ---------- */
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:11px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.08em;padding:10px 12px;border-bottom:1px solid var(--ink);white-space:nowrap;background:var(--bg);position:sticky;top:0;z-index:2}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tbody tr:last-child td{border-bottom:0}
+.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rt tbody tr{cursor:pointer}
+.rt tbody tr:hover{background:var(--soft)}
+.mono{font-family:ui-monospace,"SF Mono",SFMono-Regular,Menlo,monospace;font-size:12.5px;white-space:nowrap;color:var(--mut)}
+.nw{white-space:nowrap}
+.scroll{overflow:auto;border-top:1px solid var(--ink);border-bottom:1px solid var(--line);background:var(--bg)}
+.scroll table{min-width:100%}
+.scroll th{border-bottom-color:var(--line2)}
+.scroll th:first-child,.scroll td:first-child{padding-left:0}
+.scroll th:last-child,.scroll td:last-child{padding-right:0}
+.scroll .pickcell{padding-left:2px!important}
+.empty{padding:40px 16px;text-align:center;color:var(--mut);font-size:14px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+
+/* ---------- eseménylista ---------- */
+.evrow{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin:0 0 28px}
+.evrow h1{font-size:clamp(28px,3vw,40px);letter-spacing:-.035em}
+.evrow .sub{margin-top:6px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.evc.feat{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) minmax(0,auto);gap:16px 48px;align-items:end;border-top:1px solid var(--ink);border-bottom:1px solid var(--line);padding:16px 0 28px;margin-bottom:8px;cursor:pointer}
+.evc.feat:hover h2{text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:2px}
+.evc.feat .big{font-size:clamp(72px,9vw,132px)}
+.evc.feat .ft{display:grid;gap:6px}
+.evc.feat .ft small{font-size:11px;letter-spacing:.09em;text-transform:uppercase;font-weight:600;color:var(--red)}
+.evc.feat h2{font-size:clamp(24px,2.6vw,36px);letter-spacing:-.03em}
+.evc.feat .fs{display:grid;grid-template-columns:repeat(3,minmax(0,auto));gap:28px;align-items:end}
+.evc.feat .fs div{display:grid;gap:2px}
+.evc.feat .fs b{font-size:24px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.evc.feat .fs span{font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--mut);font-weight:600}
+.evs{display:grid;border-top:1px solid var(--ink)}
+.evsl{font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--mut);margin:36px 0 10px}
+.evc{display:grid;grid-template-columns:88px minmax(0,1.6fr) minmax(0,.9fr) minmax(0,.9fr) auto;gap:20px;align-items:center;border-bottom:1px solid var(--line);padding:16px 0;cursor:pointer}
+.evc:hover .evb h2{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+.stub{display:grid;gap:2px}
+.stub b{font-size:32px;font-weight:600;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.stub span{font-size:12px;color:var(--mut)}
+.evb{display:grid;gap:3px}
+.evb h2{font-size:17px;letter-spacing:-.015em}
+.evm{display:grid;gap:6px;font-size:13px;color:var(--mut)}
+.evm b{color:var(--ink);font-variant-numeric:tabular-nums;font-size:14px}
+.minibar{height:2px;background:var(--fl1);overflow:hidden}
+.minibar i{display:block;height:100%;background:var(--ink)}
+.past{opacity:.55}
+.when{font-size:12px;color:var(--mut)}
+.when.hot{color:var(--red);font-weight:600}
+
+/* ---------- ülésrend ---------- */
+.seat{display:grid;grid-template-columns:270px minmax(0,1fr);gap:28px;align-items:start}
+.side{border-top:1px solid var(--ink);padding:12px 0 0;background:var(--bg);position:sticky;top:calc(var(--ctxh) + 18px)}
+.side h3{margin:0 0 10px;color:var(--ink)}
+.uslist{max-height:calc(100dvh - var(--ctxh) - 200px);min-height:220px;overflow:auto;display:grid;gap:10px;margin-top:12px;padding-right:2px;align-content:start}
+.grp{border-bottom:1px solid var(--line);padding:0 0 10px}
+.gh{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:grab;padding:0 0 6px}
+.gc{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);padding:3px 9px;margin:4px 4px 0 0;font-size:13px;cursor:grab;background:var(--bg);min-height:28px;border-radius:var(--r)}
+.gc:hover{border-color:var(--ink)}
+.gc.on,.gh.on{border-color:var(--red);background:var(--blush);color:var(--ink)}
+.gh.on{padding:4px 6px;margin:0 -6px 4px}
+.gc button{background:none;border:0;cursor:pointer;color:var(--mut);font-size:15px;line-height:1;padding:0 2px}
+.hint{font-size:13px;color:var(--mut);margin:0 0 12px}
+.roomwrap{overflow:auto;border:1px solid var(--line)}
+.room{position:relative;min-width:780px;aspect-ratio:16/10;background:var(--room);user-select:none;background-image:linear-gradient(var(--fl1) 1px,transparent 1px),linear-gradient(90deg,var(--fl1) 1px,transparent 1px);background-size:5% 8%}
+.stage{position:absolute;left:33%;top:3%;width:34%;height:8%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-weight:600;font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+.floor{position:absolute;left:36%;top:40%;width:28%;height:28%;border:1px dashed var(--line2);display:grid;place-items:center;color:var(--mut);font-size:11px;letter-spacing:.1em;text-transform:uppercase;background:var(--bg)}
+.door{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:96px;height:4px;background:var(--ink)}
+.doorl{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:10.5px;color:var(--mut);letter-spacing:.1em;text-transform:uppercase}
+.tb{position:absolute;transform:translate(-50%,-50%);touch-action:none;cursor:grab}
+.tb:active{cursor:grabbing}
+.core{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--bg);border:1px solid var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;transition:background .12s,border-color .12s}
+.core.r{width:80px;height:80px;border-radius:50%}
+.core.q{height:48px;width:calc(100% - 36px)}
+.core b{font-size:12.5px;font-weight:600;line-height:1.15;padding:0 6px}
+.core span{font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}
+.tb.full .core span{color:var(--ink);font-weight:600}
+.tb.sel .core{border-color:var(--red);border-width:2px}
+.tb.over .core,.tcard.over{background:var(--blush);border-color:var(--red)}
+.st{position:absolute;width:14px;height:14px;border-radius:50%;transform:translate(-50%,-50%);border:1px solid var(--line2);background:var(--bg)}
+.st.f{background:var(--ink);border-color:var(--ink)}
+.tpanel{margin-top:20px}
+.tcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:24px 28px}
+.tcard{border-top:1px solid var(--ink);padding:10px 0 4px;background:var(--bg)}
+.tcard header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+.tcard header b{font-size:15px}
+.tcard ul{list-style:none;margin:0 0 10px;padding:0;display:grid}
+.tcard li{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;border-bottom:1px solid var(--line);padding:4px 0}
+.tcard li:last-child{border-bottom:0}
+.tcard li button{background:none;border:0;color:var(--mut);cursor:pointer;font-size:16px;min-width:28px;min-height:28px}
+.tcard li button:hover{color:var(--red)}
+
+/* ---------- beléptetés ---------- */
+.ckbox{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:40px;align-items:start}
+.scanpane{display:grid;gap:14px;align-content:start;position:sticky;top:calc(var(--ctxh) + 18px)}
+.scanbtn{width:100%;min-height:56px;font-size:16px;cursor:pointer}
+.scanbtn svg{width:20px;height:20px}
+.cam{position:relative;overflow:hidden;background:#0c0c0c;aspect-ratio:1}
+.cam video{width:100%;height:100%;object-fit:cover;display:block}
+.cam .frame{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.cam .frame::before{content:"";width:min(68%,78vw);aspect-ratio:1;border:2px solid #fff;box-shadow:0 0 0 2000px rgba(0,0,0,.45)}
+.cam .camlbl{position:absolute;left:0;right:0;bottom:0;padding:10px 12px;color:#fff;font-size:13px;background:linear-gradient(transparent,rgba(0,0,0,.65));display:flex;justify-content:space-between;align-items:center;gap:10px}
+.cam .camlbl button{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.4);color:#fff;min-height:28px;padding:0 10px;font-size:12px;cursor:pointer}
+.cam.off{display:grid;place-items:center;background:var(--soft);border:1px dashed var(--line2);aspect-ratio:1;color:var(--mut);text-align:center;padding:24px}
+.cam.off .inner{display:grid;gap:12px;justify-items:center;max-width:280px}
+.cam.off svg{width:28px;height:28px;color:var(--mut)}
+.camdot{width:7px;height:7px;border-radius:50%;background:#3ddc84;flex:none;animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.camrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.camrow .filelbl{color:var(--mut);font-size:13px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.camrow .filelbl:hover{color:var(--ink)}
+#ckc{border-top:1px solid var(--ink)}
+.ckcount{display:flex;align-items:baseline;gap:8px;margin-top:4px}
+.ckcount b{font-size:clamp(48px,5vw,72px);font-weight:600;letter-spacing:-.05em;line-height:1;font-variant-numeric:tabular-nums}
+.ckin{font-size:17px;min-height:48px}
+#ckres>p.sub:first-child{margin:20px 0 2px;font-size:11px;letter-spacing:.09em;text-transform:uppercase;font-weight:600}
+.ckr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid var(--line)}
+.ckr:last-child{border-bottom:0}
+.ckr .who b{font-size:15px;font-weight:600}
+.ckr .who small{display:block}
+.ckr .who .warnline,.ckr .who .in-ok{display:block}
+.warnline{color:var(--warn);font-weight:500;font-size:13px}
+.in-ok{color:var(--ok);font-weight:500;font-size:13px}
+/* a bejáratnál a válasz egy pillantásra olvasható legyen: teli színes sáv */
+.sr{padding:14px 16px;display:grid;gap:3px;border-left:6px solid}
+.sr b{font-size:18px;font-weight:600;letter-spacing:-.01em}
+.sr-ok{background:var(--okb);border-color:var(--ok);color:var(--ok)}
+.sr-warn{background:var(--warnb);border-color:var(--warn);color:var(--warn)}
+.sr-bad{background:var(--badb);border-color:var(--bad);color:var(--bad)}
+.sr span{color:var(--ink);font-size:14px}
+.or{display:flex;align-items:center;gap:12px;color:var(--mut);font-size:11px;letter-spacing:.09em;text-transform:uppercase;font-weight:600;margin:0}
+.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+
+/* ---------- e-mail ---------- */
+.mailg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px;align-items:start}
+.vars{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
+.vars button{font-family:ui-monospace,Menlo,monospace;font-size:12px;border:1px solid var(--line2);background:var(--bg);padding:4px 7px;cursor:pointer;color:var(--mut);border-radius:var(--r)}
+.vars button:hover{border-color:var(--ink);color:var(--ink)}
+.mail{border:1px solid var(--line);overflow:hidden;background:var(--bg)}
+.mh{padding:12px 16px;border-bottom:1px solid var(--line);display:grid;gap:3px;font-size:13px}
+.mh small{display:inline-block;width:5.5em;color:var(--mut)}
+.mb{padding:20px 22px;font-size:14px;line-height:1.6}
+.mlogo{font-size:15px;font-weight:600;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--ink)}
+.qrbox{display:flex;align-items:center;gap:14px;margin-top:16px;padding:12px;border:1px solid var(--line);background:var(--soft)}
+.qr{width:104px;height:104px;background:#fff;flex:none;display:grid;place-items:center}
+.qr img,.qr canvas{display:block;width:96px;height:96px}
+.st-failed{color:var(--bad);font-weight:500}
+.st-queued{color:var(--mut)}
+.st-sent{color:var(--ok);font-weight:500}
+
+/* ---------- párbeszédek ---------- */
+.ov{position:fixed;inset:0;background:light-dark(rgba(17,17,17,.45),rgba(0,0,0,.7));display:grid;place-items:center;padding:16px;z-index:50}
+.mp{background:var(--bg);border-top:4px solid var(--ink);width:min(620px,100%);max-height:calc(100% - 8px);overflow:auto;padding:24px 28px}
+.mp.wide{width:min(980px,100%)}
+.mp h2{margin-bottom:6px;font-size:24px;letter-spacing:-.03em}
+.mp th{position:static}
+.mhd{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.mf{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.mf .l{margin-right:auto}
+.gb{border:0;border-top:1px solid var(--ink);padding:10px 0 4px;margin:20px 0 0}
+.gb legend{font-weight:600;padding:0 10px 0 0;font-size:11px;letter-spacing:.09em;text-transform:uppercase}
+.tot{font-size:20px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.err{color:var(--bad);font-weight:500;font-size:14px;margin-top:12px}
+.paybar{height:4px;background:var(--fl1);overflow:hidden;margin:8px 0}
+.paybar i{display:block;height:100%;background:var(--ink)}
+
+/* ---------- nyilvános jelentkezés ---------- */
+.public{border-top:4px solid var(--ink)}
+.public .pt{display:grid;gap:4px;margin:12px 0}
+.public .pt div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:6px 0;font-size:14px}
+
+/* ---------- belépés ---------- */
+.login{min-height:100dvh;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);background:var(--bg)}
+.lside{background:var(--ink);color:var(--bg);padding:clamp(28px,5vw,64px);display:flex;flex-direction:column;justify-content:space-between;gap:40px}
+.lside .logo{color:var(--bg);font-size:18px}
+.lside h1{font-size:clamp(40px,5.6vw,84px);letter-spacing:-.05em;line-height:.95;max-width:9em}
+.lside p{color:color-mix(in srgb,var(--bg) 62%,var(--ink));font-size:15px;max-width:30em}
+.lside ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;border-top:1px solid color-mix(in srgb,var(--bg) 30%,var(--ink));padding-top:14px;font-size:13px;color:color-mix(in srgb,var(--bg) 70%,var(--ink))}
+.lside ol b{display:block;color:var(--bg);font-size:12px;letter-spacing:.06em;margin-bottom:4px}
+.lcard{display:grid;align-content:center;padding:clamp(28px,5vw,64px);width:100%;max-width:520px;justify-self:center}
+.lcard h2{font-size:28px;letter-spacing:-.03em}
+.lcard form{display:grid;gap:14px;margin-top:24px}
+.lcard .btn{min-height:44px;margin-top:4px}
+.lfoot{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);display:flex}
+.lfoot .tbtn{width:auto;padding:0}
+
+/* ---------- szakaszok és beállítások ---------- */
+.sec{margin-top:40px;border-top:1px solid var(--ink);padding-top:12px}
+.sec:first-child{margin-top:0}
+.sech{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.sech h3{margin:0;color:var(--ink)}
+.sec>h3:first-child{margin-top:0;margin-bottom:14px;color:var(--ink)}
+.sec .scroll{border-top-color:var(--line2)}
+.staffa{display:flex;align-items:center;gap:10px}
+.staffa select{width:auto;min-width:140px}
+.addrow{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line2)}
+.addsel{display:block;max-width:420px}
+.lk{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.lk code{background:var(--soft);padding:8px 10px;overflow-wrap:anywhere;flex:1 1 240px;font-size:13px}
+.notice{background:var(--warnb);color:var(--warn);border-left:4px solid var(--warn);padding:10px 14px;font-size:13.5px;margin-bottom:20px}
+.loading{padding:64px 16px;text-align:center;color:var(--mut);font-size:14px}
+a.ghost,a.btn{text-decoration:none}
+
+/* ---------- visszajelzés ---------- */
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;font-size:14px;z-index:60;max-width:calc(100% - 32px);animation:up .2s ease;border-left:4px solid var(--red)}
+@keyframes up{from{transform:translate(-50%,10px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.toast{animation:none}.core,.btn,.ghost,.kpi b{transition:none}.camdot{animation:none}}
+
+/* ---------- nagy képernyő ---------- */
+@media(min-width:960px){
+  .pad>.scroll{max-height:calc(100dvh - var(--ctxh) - 190px)}
+  .beallg{column-gap:48px}
+  .beallg>.sec{break-inside:avoid-column;margin:0 0 40px;display:inline-block;width:100%;vertical-align:top}
+  .beallg>.sec.full{column-span:all;display:block}
+}
+
+/* ---------- reszponzív ---------- */
+@media(min-width:1280px){.beallg{column-count:2}}
+@media(max-width:1180px){.ckbox{grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:28px}.evc{grid-template-columns:72px minmax(0,1.6fr) minmax(0,1fr) auto}.evc .evpay{display:none}}
+@media(max-width:1060px){.g2,.mailg{grid-template-columns:minmax(0,1fr)}.evc.feat{grid-template-columns:minmax(0,auto) minmax(0,1fr)}.evc.feat .fs{grid-column:1/-1}}
+@media(max-width:900px){.login{grid-template-columns:minmax(0,1fr)}.lside{gap:24px}.lside ol{display:none}}
+@media(max-width:959px){
+  .shell{grid-template-columns:minmax(0,1fr);min-height:0}
+  .rail{flex-direction:row;flex-wrap:wrap;align-items:center;height:auto;border-right:0;border-bottom:1px solid var(--line);position:static;padding:0 max(12px,2vw);gap:8px;background:var(--bg)}
+  .railtop{order:1;flex:1;padding:12px 0}
+  .railbot{order:2;border-top:0;padding:0;display:flex;align-items:center;gap:6px}
+  .railbot .me{display:none}
+  .railbot .tbtn{width:auto;padding:0 6px}
+  .railbot .tbtn span{display:none}
+  .railmid{order:3;flex-basis:100%;display:flex;gap:14px;align-items:center;overflow-x:auto;overflow-y:hidden;padding:0 0 0;scrollbar-width:none;border-top:1px solid var(--line)}
+  .railmid::-webkit-scrollbar{display:none}
+  .railnav{flex-direction:row;gap:2px;flex:none}
+  .railnav button{width:auto;flex:none;min-height:44px;border-bottom:2px solid transparent;padding:0 8px;gap:6px;white-space:nowrap}
+  .railnav button.on::before{content:none}
+  .railnav button.on{border-bottom-color:var(--red);color:var(--ink)}
+  .railev{display:none}
+  .ctx{position:static;backdrop-filter:none}
+  .seat{grid-template-columns:minmax(0,1fr)}
+  .side{position:static}
+  .uslist{max-height:260px;min-height:0}
+  .scanpane{position:static}
+}
+@media(max-width:767px){.ckbox{grid-template-columns:minmax(0,1fr)}.cam,.cam.off{aspect-ratio:3/4;max-height:62vh}}
+@media(max-width:767px){
+  h2{font-size:18px}
+  .mp{padding:16px 14px}
+  table{font-size:13px}
+  th,td{padding:7px 6px}
+  .stack thead{display:none}
+  .stack tr{display:grid;padding:10px 0;border-bottom:1px solid var(--line)}
+  .stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0;text-align:right}
+  .stack td::before{content:attr(data-l);color:var(--mut);font-size:12px;text-align:left}
+  .stack td:empty{display:none}
+  .row{grid-template-columns:minmax(0,1fr) auto}
+  .row .tr{grid-column:1/-1;grid-row:2}
+  .ctxt h1{white-space:normal}
+  .ctxt .sub{white-space:normal}
+  .hero{grid-template-columns:minmax(0,1fr);gap:10px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpi{border-right:0;margin-right:0;border-bottom:1px solid var(--line);padding:12px 12px 14px 0}
+  .kpi:nth-child(odd){border-right:1px solid var(--line);margin-right:12px}
+  .todo li{grid-template-columns:10px minmax(0,1fr)}
+  .todo .acts{grid-column:2;justify-content:flex-start}
+  .evc.feat{grid-template-columns:minmax(0,1fr);gap:12px}
+  .evc.feat .fs{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .evc.feat .fs b{font-size:19px}
+  .evc{grid-template-columns:56px minmax(0,1fr);gap:6px 14px;align-items:start}
+  .evc>.evm,.evc>.acts{grid-column:2}
+  .stub b{font-size:26px}
+}
+
+/* ---------- tömeges kijelölés ---------- */
+.pickcell{width:38px;padding-right:0}
+.pickcell input{width:17px;height:17px;min-height:0;accent-color:var(--ink);cursor:pointer}
+.rt tbody tr.picked{background:var(--soft)}
+.rt tbody tr.picked td:first-child{box-shadow:inset 3px 0 0 var(--red)}
+.rt tbody tr.picked:hover{background:var(--soft)}
+.bulk{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;padding:10px 14px;background:var(--ink);color:var(--bg);position:sticky;top:calc(var(--ctxh) + 4px);z-index:6}
+.bulk .sub{color:color-mix(in srgb,var(--bg) 65%,var(--ink))}
+.bulk .ghost{color:var(--bg);border-color:color-mix(in srgb,var(--bg) 40%,var(--ink))}
+.bulk .ghost:hover{border-color:var(--bg)}
+.bulk .link{color:var(--bg);text-decoration-color:color-mix(in srgb,var(--bg) 40%,var(--ink))}
+.bulk .acts{margin-left:auto}
+
+/* ---------- nyomtatható ülésrend ---------- */
+#print{display:none}
+.pr-head{margin-bottom:14px}
+.pr-tb{margin-bottom:18px}
+.pr-tb h2{font-size:15pt;margin-bottom:6px}
+.pr-tb h2 small{font-weight:400;color:#555;font-size:10pt}
+.pr-tick{width:80px}
+.pr-cards{display:grid;grid-template-columns:1fr 1fr;gap:10mm}
+.pr-card{border-top:3pt solid #000;padding:8mm 4mm;text-align:left;display:grid;gap:2mm}
+.pr-card b{font-size:40pt;line-height:1;letter-spacing:-.03em}
+.pr-card small{font-size:9pt;color:#444;text-transform:uppercase;letter-spacing:.1em}
+.pr-card span{font-size:11pt;color:#444}
+
+@media print{
+  :root,:root[data-theme=dark],:root[data-theme=light]{color-scheme:light}
+  html,body{background:#fff;color:#000}
+  .shell,#modal,#toast,.rail,.ctx{display:none !important}
+  #print{display:block !important;padding:0}
+  #print[hidden]{display:none !important}
+  #print table{width:100%;border-collapse:collapse;font-size:10pt}
+  #print th,#print td{border:0;border-bottom:.5pt solid #999;padding:2mm 2.5mm;text-align:left;color:#000;position:static;text-transform:none;letter-spacing:0;font-size:10pt}
+  #print th{border-bottom:1pt solid #000;font-weight:600}
+  #print .pr-tick{border-left:.5pt solid #999}
+  #print h1{font-size:18pt}
+  #print h2{break-after:avoid}
+  #print .pr-tb{break-inside:avoid}
+  #print .pr-card{break-inside:avoid}
+  #print .pr-cards{break-before:page}
+  @page{size:A4;margin:14mm}
+}
+
+/* ---------- offline sáv a beléptetésnél ---------- */
+.offbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px;padding:10px 14px;border-left:4px solid var(--ok);background:var(--okb)}
+.offbar b{font-size:14px;color:var(--ok)}
+.offbar .sub{flex:1}
+.offbar.bad{border-left-color:var(--warn);background:var(--warnb)}
+.offbar.bad b{color:var(--warn)}
+
+/* ---------- reszponzív finomhangolás ---------- */
+@media screen and (max-width:959px){
+  .bulk{top:4px}
+  .side,.scanpane{top:14px}
+  .uslist{max-height:min(46vh,320px)}
+}
+@media screen and (max-width:767px){
+  input,select,textarea{font-size:16px}
+  .wrap{padding-inline:14px}
+  .pad{padding-block:20px 48px}
+  .mp{padding:14px 12px}
+  .ctx{padding-block:12px;padding-inline:14px}
+  .tool input[type=search]{flex:1 1 100%}
+  .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .chip{font-size:13px;margin-right:12px;padding-right:6px;flex:none}
+
+  .stack tbody tr{display:flex;flex-wrap:wrap;align-items:flex-start;padding:12px 0;gap:0}
+  .stack td{display:flow-root;flex:0 0 100%;min-width:0;text-align:right;padding:3px 0;border:0}
+  .stack td::before{float:left;max-width:46%;margin-right:10px;text-align:left;line-height:1.35}
+  .stack td.n{white-space:normal}
+  .stack td.pickcell{flex:0 0 32px;width:32px;padding:0!important;text-align:left}
+  .stack td.pickcell input{width:22px;height:22px}
+  .stack td.pickcell::before{content:none}
+  .stack td.cardh{flex:1 1 auto;text-align:left;padding:0 0 7px;font-size:15px}
+  .stack td.cardh::before{content:none}
+  .stack td.cardh small{color:var(--mut);font-size:12.5px}
+  .stack td[colspan]{flex:0 0 100%;text-align:center;padding:0}
+  .stack td[colspan]::before{content:none}
+  .stack .empty{padding:20px 12px}
+  .stack td:has(input,select){text-align:left}
+  .stack td:has(input,select)::before{float:none;display:block;max-width:none;margin:0 0 3px}
+
+  .bulk{gap:8px;padding:8px 10px}
+  .bulk .acts{margin-left:0;flex-basis:100%}
+  .bulk .acts button{flex:1 1 auto}
+  .mhd{flex-wrap:wrap}
+  .mf{flex-wrap:wrap}
+  .mf button{flex:1 1 auto}
+  .tcards{grid-template-columns:minmax(0,1fr)}
+  .offbar{padding:9px 11px}
+  .offbar .sub{flex-basis:100%}
+}
+.bulkhint{margin:10px 0 12px}
+.bulkhint .link{margin-left:4px}
+@media screen and (max-width:767px){
+  .cam,.cam.off{aspect-ratio:4/5;max-height:46vh}
+  .scanbtn{min-height:50px}
+}
+@media screen and (min-width:960px) and (max-width:1180px){:root{--railw:190px}}
+@media screen and (min-width:768px) and (max-width:1060px){
+  table{font-size:13px}
+  th,td{padding:8px 6px}
+  .btn.sm,.ghost.sm{padding:0 8px}
+}
+@media screen and (max-width:767px){
+  .mp{padding-bottom:0}
+  .mp .mf{position:sticky;bottom:0;z-index:2;background:var(--bg);margin:16px -12px 0;padding:12px 12px 14px;border-top:1px solid var(--line)}
+}

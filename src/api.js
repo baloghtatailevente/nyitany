@@ -1,0 +1,850 @@
+'use strict';
+const db = require('./db');
+const mail = require('./mail');
+const D = require('./defaults');
+const { HttpError, bad, slugify, randomCode, hashPassword, verifyPassword, isoDate, ms, str, int, isEmail, ft } = require('./util');
+
+const METHODS = ['Készpénz', 'Átutalás', 'Bankkártya'];
+const routes = [];
+/** Útvonal: auth = 'user' (bejelentkezett), 'admin', vagy 'public'. */
+function R(method, pattern, auth, handler) {
+  const re = new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$');
+  routes.push({ method, re, auth, handler });
+}
+
+const forbidden = () => new HttpError(403, 'Ehhez nincs jogosultságod.');
+const notFound = (what) => new HttpError(404, `Nem található: ${what}`);
+const id = (v, name = 'azonosító') => int(v, name, { min: 1, max: 2147483647 });
+
+async function levelOf(user, eventId) {
+  if (user.role === 'admin') return 'admin';
+  const r = await db.one('SELECT level FROM event_staff WHERE event_id=$1 AND user_id=$2', [eventId, user.id]);
+  return r ? r.level : null;
+}
+/** kind: 'any' (bármely hozzárendelt), 'edit' (admin vagy szerkesztő), 'admin' */
+async function need(user, eventId, kind) {
+  const e = await db.one('SELECT id FROM events WHERE id=$1', [eventId]);
+  if (!e) throw notFound('esemény');
+  const lvl = await levelOf(user, eventId);
+  if (!lvl) throw forbidden();
+  if (kind === 'edit' && lvl === 'belep') throw forbidden();
+  if (kind === 'admin' && lvl !== 'admin') throw forbidden();
+  return lvl;
+}
+async function eventOf(table, rowId) {
+  const allowed = { ticket_types: 1, seat_tables: 1, registrations: 1, guests: 1 };
+  if (!allowed[table]) throw new Error('bad table');
+  const r = await db.one(`SELECT event_id FROM ${table} WHERE id=$1`, [rowId]);
+  if (!r) throw notFound('elem');
+  return r.event_id;
+}
+const log = (t, eventId, who, text) => t.run('INSERT INTO audit_log (event_id, user_name, text) VALUES ($1,$2,$3)', [eventId, who, text]);
+
+async function regMoney(t, regId) {
+  const r = await t.one(
+    `SELECT (SELECT COALESCE(SUM(tt.price),0) FROM guests g JOIN ticket_types tt ON tt.id=g.ticket_type_id WHERE g.registration_id=$1)::int AS total,
+            (SELECT COALESCE(SUM(amount),0) FROM payments WHERE registration_id=$1)::int AS paid`, [regId]);
+  return { total: Number(r.total), paid: Number(r.paid) };
+}
+const fullyPaid = (m) => m.total > 0 && m.paid >= m.total;
+const activeCount = async (t, eventId) => Number((await t.one(
+  `SELECT COUNT(*)::int AS c FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE r.event_id=$1 AND NOT r.cancelled`, [eventId])).c);
+
+/** Jegytípusonként eladott darabszám; excludeRegId jelentkezése kimarad a számolásból. */
+const soldByType = (t, eid, excludeRegId = null) => t.q(
+  `SELECT tt.id, tt.name, tt.quota,
+     (SELECT COUNT(*)::int FROM guests g JOIN registrations r ON r.id=g.registration_id
+      WHERE g.ticket_type_id=tt.id AND NOT r.cancelled AND ($2::int IS NULL OR r.id <> $2)) AS sold
+   FROM ticket_types tt WHERE tt.event_id=$1`, [eid, excludeRegId]);
+
+/** want: Map(jegytípus id -> hány darab kerül bele). Hibát dob, ha nem fér a keretbe. */
+async function checkQuota(t, eid, want, excludeRegId = null) {
+  if (!want || !want.size) return;
+  for (const row of await soldByType(t, eid, excludeRegId)) {
+    if (row.quota == null) continue;
+    const add = want.get(Number(row.id)) || 0;
+    if (!add) continue;
+    const free = Number(row.quota) - Number(row.sold);
+    if (add > free) throw bad(free > 0 ? `${row.name}: már csak ${free} jegy maradt, ${add} kellene.` : `${row.name}: elfogyott.`);
+  }
+}
+const countByType = (gs) => { const m = new Map(); for (const g of gs) m.set(Number(g.tt), (m.get(Number(g.tt)) || 0) + 1); return m; };
+
+// ---------------------------------------------------------------- belépés
+R('POST', '/api/login', 'public', async (ctx) => {
+  ctx.limit('login', 10, 60_000);
+  const email = str(ctx.body.email, 'e-mail cím', { min: 1, max: 200 });
+  const pw = str(ctx.body.password, 'jelszó', { min: 1, max: 200 });
+  const u = await db.one('SELECT * FROM users WHERE lower(email)=lower($1) AND active', [email]);
+  if (!u || !(await verifyPassword(pw, u.pass_hash))) throw new HttpError(401, 'Hibás e-mail cím vagy jelszó.');
+  await ctx.startSession(u.id);
+  return { user: pubUser(u) };
+});
+R('POST', '/api/logout', 'public', async (ctx) => { await ctx.endSession(); return { ok: true }; });
+R('GET', '/api/me', 'user', async (ctx) => ({ user: pubUser(ctx.user), smtp: mail.smtpConfigured() }));
+R('POST', '/api/me/password', 'user', async (ctx) => {
+  const old = str(ctx.body.old, 'jelenlegi jelszó', { min: 1, max: 200 });
+  const pw = str(ctx.body.password, 'új jelszó', { min: 8, max: 200 });
+  const u = await db.one('SELECT pass_hash FROM users WHERE id=$1', [ctx.user.id]);
+  if (!(await verifyPassword(old, u.pass_hash))) throw bad('A jelenlegi jelszó nem stimmel.');
+  await db.run('UPDATE users SET pass_hash=$2 WHERE id=$1', [ctx.user.id, await hashPassword(pw)]);
+  return { ok: true };
+});
+const pubUser = (u) => ({ id: String(u.id), name: u.name, email: u.email, role: u.role });
+
+// ---------------------------------------------------------------- felhasználók
+R('GET', '/api/users', 'admin', async () => {
+  const users = await db.q('SELECT id, name, email, role, active FROM users ORDER BY role, name');
+  const staff = await db.q('SELECT s.user_id, s.level, e.id, e.name FROM event_staff s JOIN events e ON e.id=s.event_id ORDER BY e.event_date DESC');
+  return users.map((u) => ({ ...pubUser(u), active: u.active, events: staff.filter((s) => s.user_id === u.id).map((s) => ({ id: String(s.id), name: s.name, level: s.level })) }));
+});
+R('POST', '/api/users', 'admin', async (ctx) => {
+  const name = str(ctx.body.name, 'név', { min: 1, max: 120 });
+  const email = str(ctx.body.email, 'e-mail cím', { min: 3, max: 200 });
+  if (!isEmail(email)) throw bad('Hibás e-mail cím.');
+  const role = ctx.body.role === 'admin' ? 'admin' : 'user';
+  const pw = str(ctx.body.password, 'jelszó', { min: 8, max: 200 });
+  if (await db.one('SELECT 1 AS x FROM users WHERE lower(email)=lower($1)', [email])) throw bad('Ezzel az e-mail címmel már van felhasználó.');
+  const u = await db.one('INSERT INTO users (name, email, role, pass_hash) VALUES ($1,$2,$3,$4) RETURNING *', [name, email, role, await hashPassword(pw)]);
+  return pubUser(u);
+});
+R('PATCH', '/api/users/:uid', 'admin', async (ctx) => {
+  const uid = id(ctx.params.uid);
+  const u = await db.one('SELECT * FROM users WHERE id=$1', [uid]);
+  if (!u) throw notFound('felhasználó');
+  const b = ctx.body;
+  if (b.name !== undefined) await db.run('UPDATE users SET name=$2 WHERE id=$1', [uid, str(b.name, 'név', { min: 1, max: 120 })]);
+  if (b.role !== undefined) {
+    if (uid === ctx.user.id) throw bad('A saját szerepkörödet nem módosíthatod.');
+    await db.run('UPDATE users SET role=$2 WHERE id=$1', [uid, b.role === 'admin' ? 'admin' : 'user']);
+  }
+  if (b.password !== undefined) {
+    await db.run('UPDATE users SET pass_hash=$2 WHERE id=$1', [uid, await hashPassword(str(b.password, 'jelszó', { min: 8, max: 200 }))]);
+    await db.run('DELETE FROM sessions WHERE user_id=$1', [uid]);
+  }
+  return { ok: true };
+});
+R('DELETE', '/api/users/:uid', 'admin', async (ctx) => {
+  const uid = id(ctx.params.uid);
+  if (uid === ctx.user.id) throw bad('Saját magadat nem törölheted.');
+  await db.run('DELETE FROM users WHERE id=$1', [uid]);
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- események
+R('GET', '/api/events', 'user', async (ctx) => {
+  const admin = ctx.user.role === 'admin';
+  const rows = await db.q(
+    `SELECT e.id, e.name, e.slug, e.event_date, e.event_time, e.venue, e.capacity, e.anonymized, s.level,
+       (SELECT COUNT(*) FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE r.event_id=e.id AND NOT r.cancelled)::int AS guests,
+       (SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN registrations r ON r.id=p.registration_id WHERE r.event_id=e.id AND NOT r.cancelled)::int AS paid,
+       (SELECT COALESCE(SUM(tt.price),0) FROM guests g JOIN registrations r ON r.id=g.registration_id JOIN ticket_types tt ON tt.id=g.ticket_type_id WHERE r.event_id=e.id AND NOT r.cancelled)::int AS total
+     FROM events e LEFT JOIN event_staff s ON s.event_id=e.id AND s.user_id=$1
+     WHERE $2 OR s.user_id IS NOT NULL
+     ORDER BY e.event_date DESC`, [ctx.user.id, admin]);
+  return rows.map((e) => ({ id: String(e.id), name: e.name, slug: e.slug, date: isoDate(e.event_date), time: e.event_time, venue: e.venue, cap: e.capacity,
+    anon: e.anonymized, lvl: admin ? 'admin' : e.level, guests: Number(e.guests), paid: Number(e.paid), total: Number(e.total) }));
+});
+
+function eventInput(b, partial) {
+  const o = {};
+  const has = (k) => b[k] !== undefined;
+  if (!partial || has('name')) o.name = str(b.name, 'esemény neve', { min: 1, max: 200 });
+  if (!partial || has('date')) {
+    o.event_date = str(b.date, 'dátum', { min: 1, max: 10 });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(o.event_date) || isNaN(new Date(o.event_date + 'T12:00:00Z'))) throw bad('Hibás dátum.');
+  }
+  if (has('time')) { o.event_time = str(b.time, 'kezdés', { max: 5 }); if (o.event_time && !/^\d{2}:\d{2}$/.test(o.event_time)) throw bad('Hibás időpont.'); }
+  if (!partial || has('venue')) o.venue = str(b.venue, 'helyszín', { min: 1, max: 200 });
+  if (has('cap')) o.capacity = int(b.cap, 'létszámkeret', { min: 1, max: 100000 });
+  if (has('open')) o.is_open = !!b.open;
+  if (has('gdprText')) o.gdpr_text = str(b.gdprText, 'hozzájárulás szövege', { min: 1, max: 1000 });
+  if (has('gdprDays')) o.gdpr_days = int(b.gdprDays, 'törlési idő', { min: 1, max: 3650 });
+  for (const [k, col] of [['confirmSubject', 'mail_confirm_subject'], ['confirmBody', 'mail_confirm_body'], ['preSubject', 'mail_pre_subject'], ['preBody', 'mail_pre_body']])
+    if (has(k)) o[col] = str(b[k], 'e-mail sablon', { min: 1, max: col.endsWith('subject') ? 300 : 20000 });
+  return o;
+}
+
+R('POST', '/api/events', 'admin', async (ctx) => {
+  const o = eventInput(ctx.body, false);
+  o.capacity = ctx.body.cap !== undefined ? o.capacity : 100;
+  const copyFrom = ctx.body.copyFrom ? id(ctx.body.copyFrom) : null;
+  const newId = await db.tx(async (t) => {
+    const src = copyFrom ? await t.one('SELECT * FROM events WHERE id=$1', [copyFrom]) : null;
+    if (copyFrom && !src) throw notFound('másolandó esemény');
+    let slug = slugify(o.name), n = 1;
+    while (await t.one('SELECT 1 AS x FROM events WHERE slug=$1', [n > 1 ? `${slug}-${n}` : slug])) n++;
+    if (n > 1) slug = `${slug}-${n}`;
+    const m = src ? { confirm_subject: src.mail_confirm_subject, confirm_body: src.mail_confirm_body, pre_subject: src.mail_pre_subject, pre_body: src.mail_pre_body } : D.mails;
+    const e = await t.one(
+      `INSERT INTO events (name, slug, event_date, event_time, venue, capacity, gdpr_text, gdpr_days, mail_confirm_subject, mail_confirm_body, mail_pre_subject, mail_pre_body)
+       VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, 'Hozzájárulok, hogy a szervezők a megadott adataimat az esemény lebonyolításához kezeljék.'),COALESCE($8,30),$9,$10,$11,$12) RETURNING id`,
+      [o.name, slug, o.event_date, o.event_time || '', o.venue, o.capacity, src ? src.gdpr_text : null, src ? src.gdpr_days : null, m.confirm_subject, m.confirm_body, m.pre_subject, m.pre_body]);
+    if (src) {
+      await t.run('INSERT INTO ticket_types (event_id, name, price, quota, sort) SELECT $1, name, price, quota, sort FROM ticket_types WHERE event_id=$2', [e.id, src.id]);
+      await t.run('INSERT INTO form_fields (event_id, key, label, type, required, who, options, locked, sort) SELECT $1, key, label, type, required, who, options, locked, sort FROM form_fields WHERE event_id=$2', [e.id, src.id]);
+      await t.run('INSERT INTO seat_tables (event_id, name, shape, seats, x, y) SELECT $1, name, shape, seats, x, y FROM seat_tables WHERE event_id=$2 ORDER BY id', [e.id, src.id]);
+      await t.run('INSERT INTO event_staff (event_id, user_id, level) SELECT $1, user_id, level FROM event_staff WHERE event_id=$2', [e.id, src.id]);
+    } else {
+      for (const [i, tt] of D.ticketTypes.entries()) await t.run('INSERT INTO ticket_types (event_id, name, price, sort) VALUES ($1,$2,$3,$4)', [e.id, tt.name, tt.price, i]);
+      for (const [i, f] of D.fields.entries()) await t.run('INSERT INTO form_fields (event_id, key, label, type, required, who, options, locked, sort) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)', [e.id, f.key, f.label, f.type, f.required, f.who, JSON.stringify(f.options), f.locked, i]);
+      for (const tb of D.tables) await t.run('INSERT INTO seat_tables (event_id, name, shape, seats, x, y) VALUES ($1,$2,$3,$4,$5,$6)', [e.id, tb.name, tb.shape, tb.seats, tb.x, tb.y]);
+    }
+    await log(t, e.id, ctx.user.name, src ? `Esemény létrehozva a(z) ${src.name} másolataként` : 'Esemény létrehozva');
+    return e.id;
+  });
+  return { id: String(newId) };
+});
+
+R('GET', '/api/events/:eid', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  const lvl = await need(ctx.user, eid, 'any');
+  return bundle(eid, lvl);
+});
+
+R('PATCH', '/api/events/:eid', 'admin', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'admin');
+  const o = eventInput(ctx.body, true);
+  const keys = Object.keys(o);
+  if (!keys.length) return { ok: true };
+  if (o.capacity !== undefined && o.capacity < await activeCount(db, eid)) throw bad('A létszámkeret nem lehet kevesebb a már jelentkezett vendégeknél.');
+  await db.run(`UPDATE events SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(', ')} WHERE id=$1`, [eid, ...keys.map((k) => o[k])]);
+  const what = keys.some((k) => k.startsWith('mail_')) ? 'E-mail sablon módosítva' : keys.some((k) => k.startsWith('gdpr')) ? 'Adatvédelmi beállítás módosítva' : 'Alapadatok módosítva';
+  await log(db, eid, ctx.user.name, what);
+  return { ok: true };
+});
+
+R('DELETE', '/api/events/:eid', 'admin', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'admin');
+  if (ctx.body.confirm !== true) throw bad('A törlést meg kell erősíteni.');
+  await db.run('DELETE FROM events WHERE id=$1', [eid]);
+  return { ok: true };
+});
+
+async function bundle(eid, lvl) {
+  const e = await db.one('SELECT * FROM events WHERE id=$1', [eid]);
+  const [staff, tts, fields, tables, regs, guests, pays, logRows, sent] = await Promise.all([
+    db.q('SELECT user_id, level FROM event_staff WHERE event_id=$1', [eid]),
+    db.q('SELECT id, name, price, quota FROM ticket_types WHERE event_id=$1 ORDER BY sort, id', [eid]),
+    db.q('SELECT * FROM form_fields WHERE event_id=$1 ORDER BY sort, key', [eid]),
+    db.q('SELECT * FROM seat_tables WHERE event_id=$1 ORDER BY id', [eid]),
+    db.q('SELECT * FROM registrations WHERE event_id=$1 ORDER BY created_at', [eid]),
+    db.q('SELECT * FROM guests WHERE event_id=$1 ORDER BY registration_id, pos', [eid]),
+    db.q('SELECT p.* FROM payments p JOIN registrations r ON r.id=p.registration_id WHERE r.event_id=$1 ORDER BY p.created_at', [eid]),
+    db.q('SELECT user_name, text, created_at FROM audit_log WHERE event_id=$1 ORDER BY created_at DESC, id DESC LIMIT 500', [eid]),
+    db.q('SELECT * FROM emails_sent WHERE event_id=$1 ORDER BY created_at DESC, id DESC LIMIT 300', [eid]),
+  ]);
+  return {
+    id: String(e.id), name: e.name, slug: e.slug, date: isoDate(e.event_date), time: e.event_time, venue: e.venue, cap: e.capacity,
+    open: e.is_open, anon: e.anonymized, lvl, smtp: mail.smtpConfigured(),
+    gdpr: { text: e.gdpr_text, days: e.gdpr_days },
+    mails: { confirm: { subject: e.mail_confirm_subject, body: e.mail_confirm_body }, pre: { subject: e.mail_pre_subject, body: e.mail_pre_body } },
+    staff: staff.map((s) => ({ u: String(s.user_id), l: s.level })),
+    tts: tts.map((t) => ({ id: String(t.id), name: t.name, price: Number(t.price), quota: t.quota == null ? null : Number(t.quota) })),
+    fields: fields.map((f) => ({ id: f.key, label: f.label, type: f.type, req: f.required, who: f.who, opts: f.options || [], lock: f.locked })),
+    tables: tables.map((t) => ({ id: String(t.id), name: t.name, shape: t.shape, seats: Number(t.seats), x: Number(t.x), y: Number(t.y) })),
+    regs: regs.map((r) => ({
+      id: String(r.id), code: r.code, t: ms(r.created_at), consent: r.consent, cancelled: r.cancelled, source: r.source,
+      guests: guests.filter((g) => g.registration_id === r.id).map((g) => ({ id: String(g.id), code: g.code, n: g.name, t: String(g.ticket_type_id), a: g.answers || {}, tb: g.table_id ? String(g.table_id) : null, in: !!g.checked_in_at, inT: ms(g.checked_in_at) })),
+      payments: pays.filter((p) => p.registration_id === r.id).map((p) => ({ id: String(p.id), amount: Number(p.amount), method: p.method, by: p.recorded_by, t: ms(p.created_at) })),
+    })),
+    log: logRows.map((l) => ({ t: ms(l.created_at), u: l.user_name, x: l.text })),
+    sent: sent.map((m) => ({ t: ms(m.created_at), to: m.to_email, name: m.to_name, subj: m.subject, tpl: m.template, by: m.sent_by, status: m.status, error: m.error })),
+  };
+}
+
+// ---------------------------------------------------------------- jegytípusok
+R('POST', '/api/events/:eid/tickets', 'admin', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'admin');
+  const name = str(ctx.body.name || 'Új jegytípus', 'megnevezés', { min: 1, max: 120 });
+  const price = int(ctx.body.price ?? 5000, 'ár', { min: 0, max: 10_000_000 });
+  await db.run('INSERT INTO ticket_types (event_id, name, price, sort) VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort),0)+1 FROM ticket_types WHERE event_id=$1))', [eid, name, price]);
+  await log(db, eid, ctx.user.name, `Új jegytípus: ${name}, ${ft(price)}`);
+  return { ok: true };
+});
+R('PATCH', '/api/tickets/:tid', 'admin', async (ctx) => {
+  const tid = id(ctx.params.tid);
+  const eid = await eventOf('ticket_types', tid);
+  await need(ctx.user, eid, 'admin');
+  const t = await db.one('SELECT * FROM ticket_types WHERE id=$1', [tid]);
+  const name = ctx.body.name !== undefined ? str(ctx.body.name, 'megnevezés', { min: 1, max: 120 }) : t.name;
+  const price = ctx.body.price !== undefined ? int(ctx.body.price, 'ár', { min: 0, max: 10_000_000 }) : t.price;
+  let quota = t.quota;
+  if (ctx.body.quota !== undefined) {
+    const raw = ctx.body.quota;
+    quota = raw === null || raw === '' || Number(raw) === 0 ? null : int(raw, 'keret', { min: 1, max: 100_000 });
+    if (quota != null) {
+      const sold = Number((await db.one('SELECT COUNT(*)::int AS c FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.ticket_type_id=$1 AND NOT r.cancelled', [tid])).c);
+      if (quota < sold) throw bad(`Ebből a jegytípusból már ${sold} darab kelt el, a keret nem lehet ennél kevesebb.`);
+    }
+  }
+  await db.run('UPDATE ticket_types SET name=$2, price=$3, quota=$4 WHERE id=$1', [tid, name, price, quota]);
+  await log(db, eid, ctx.user.name, `Jegytípus módosítva: ${name}, ${ft(price)}${quota == null ? '' : `, keret: ${quota}`}`);
+  return { ok: true };
+});
+R('DELETE', '/api/tickets/:tid', 'admin', async (ctx) => {
+  const tid = id(ctx.params.tid);
+  const eid = await eventOf('ticket_types', tid);
+  await need(ctx.user, eid, 'admin');
+  if (await db.one('SELECT 1 AS x FROM guests WHERE ticket_type_id=$1 LIMIT 1', [tid])) throw bad('Ezt a jegytípust már választották, ezért nem törölhető.');
+  const t = await db.one('DELETE FROM ticket_types WHERE id=$1 RETURNING name', [tid]);
+  await log(db, eid, ctx.user.name, `Jegytípus törölve: ${t.name}`);
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- űrlapmezők
+const FIELD_TYPES = ['text', 'email', 'tel', 'select', 'checkbox'];
+R('POST', '/api/events/:eid/fields', 'admin', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'admin');
+  const key = 'f' + randomCode(6).toLowerCase();
+  await db.run(`INSERT INTO form_fields (event_id, key, label, type, sort) VALUES ($1,$2,$3,'text',(SELECT COALESCE(MAX(sort),0)+1 FROM form_fields WHERE event_id=$1))`,
+    [eid, key, str(ctx.body.label || 'Új kérdés', 'kérdés', { min: 1, max: 200 })]);
+  await log(db, eid, ctx.user.name, 'Új űrlapmező');
+  return { key };
+});
+R('PATCH', '/api/events/:eid/fields/:key', 'admin', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'admin');
+  const f = await db.one('SELECT * FROM form_fields WHERE event_id=$1 AND key=$2', [eid, ctx.params.key]);
+  if (!f) throw notFound('űrlapmező');
+  const b = ctx.body;
+  const label = b.label !== undefined ? str(b.label, 'kérdés', { min: 1, max: 200 }) : f.label;
+  let { type, required, who } = f;
+  let options = f.options || [];
+  if (!f.locked) {
+    if (b.type !== undefined) { if (!FIELD_TYPES.includes(b.type)) throw bad('Hibás mezőtípus.'); type = b.type; }
+    if (b.req !== undefined) required = !!b.req;
+    if (b.who !== undefined) who = b.who === 'foglalo' ? 'foglalo' : 'mind';
+  }
+  if (b.opts !== undefined) {
+    if (!Array.isArray(b.opts) || b.opts.length > 50) throw bad('Hibás lehetőségek.');
+    options = b.opts.map((o) => str(o, 'lehetőség', { max: 120 })).filter(Boolean);
+  }
+  if (type === 'select' && !options.length) options = ['Igen', 'Nem'];
+  await db.run('UPDATE form_fields SET label=$3, type=$4, required=$5, who=$6, options=$7::jsonb WHERE event_id=$1 AND key=$2', [eid, f.key, label, type, required, who, JSON.stringify(options)]);
+  await log(db, eid, ctx.user.name, `Űrlapmező módosítva: ${label}`);
+  return { ok: true };
+});
+R('DELETE', '/api/events/:eid/fields/:key', 'admin', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'admin');
+  const f = await db.one('SELECT * FROM form_fields WHERE event_id=$1 AND key=$2', [eid, ctx.params.key]);
+  if (!f) throw notFound('űrlapmező');
+  if (f.locked) throw bad('Az e-mail mező nem törölhető, mert erre megy a visszaigazolás.');
+  await db.run('DELETE FROM form_fields WHERE event_id=$1 AND key=$2', [eid, f.key]);
+  await log(db, eid, ctx.user.name, `Űrlapmező törölve: ${f.label}`);
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- segédek
+R('PUT', '/api/events/:eid/staff/:uid', 'admin', async (ctx) => {
+  const eid = id(ctx.params.eid), uid = id(ctx.params.uid);
+  await need(ctx.user, eid, 'admin');
+  const u = await db.one('SELECT * FROM users WHERE id=$1', [uid]);
+  if (!u) throw notFound('felhasználó');
+  const level = ctx.body.level;
+  if (level && !['szerk', 'belep'].includes(level)) throw bad('Hibás jogosultság.');
+  await db.run('DELETE FROM event_staff WHERE event_id=$1 AND user_id=$2', [eid, uid]);
+  if (level) await db.run('INSERT INTO event_staff (event_id, user_id, level) VALUES ($1,$2,$3)', [eid, uid, level]);
+  await log(db, eid, ctx.user.name, `${u.name}: ${level === 'szerk' ? 'szerkesztő' : level === 'belep' ? 'beléptető' : 'eltávolítva az eseményről'}`);
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- jelentkezések
+async function parseGuests(t, eid, input) {
+  if (!Array.isArray(input) || !input.length) throw bad('Legalább egy vendéget meg kell adni.');
+  if (input.length > 30) throw bad('Egy jelentkezésben legfeljebb 30 vendég lehet.');
+  const ttIds = new Set((await t.q('SELECT id FROM ticket_types WHERE event_id=$1', [eid])).map((x) => Number(x.id)));
+  const fields = await t.q('SELECT * FROM form_fields WHERE event_id=$1 ORDER BY sort', [eid]);
+  return input.map((g, i) => {
+    g = g && typeof g === 'object' ? g : {};
+    const name = str(g.name, i ? `${i + 1}. vendég neve` : 'foglaló neve', { min: 1, max: 120 });
+    const tt = Number(g.ticketTypeId);
+    if (!ttIds.has(tt)) throw bad(`Válassz jegytípust: ${name}`);
+    const src = g.answers && typeof g.answers === 'object' ? g.answers : {};
+    const a = {};
+    for (const f of fields) {
+      if (f.who === 'foglalo' && i > 0) continue;
+      const req = f.key === 'email' ? i === 0 : f.required;
+      let v = src[f.key];
+      if (f.type === 'checkbox') {
+        v = v === true || v === 'true';
+        if (req && !v) throw bad(`Kötelező: ${f.label} (${name})`);
+        if (v) a[f.key] = true;
+        continue;
+      }
+      v = v == null ? '' : String(v).trim().slice(0, 500);
+      if (!v) { if (req) throw bad(`Hiányzik: ${f.label} (${name})`); continue; }
+      if (f.type === 'email' && !isEmail(v)) throw bad(`Hibás e-mail cím: ${v}`);
+      if (f.type === 'select' && !(f.options || []).includes(v)) throw bad(`Hibás választás: ${f.label}`);
+      a[f.key] = v;
+    }
+    return { name, tt, a };
+  });
+}
+
+async function createRegistration(eid, body, who, source) {
+  const res = await db.tx(async (t) => {
+    await t.q('SELECT pg_advisory_xact_lock($1)', [eid]);
+    const e = await t.one('SELECT * FROM events WHERE id=$1', [eid]);
+    if (e.anonymized) throw bad('Ez az esemény már lezárult.');
+    if (source === 'public' && !e.is_open) throw bad('A jelentkezés erre az eseményre le van zárva.');
+    if (source === 'public' && body.consent !== true) throw bad('Az adatkezelési hozzájárulás nélkül nem tudunk jelentkezést fogadni.');
+    const gs = await parseGuests(t, eid, body.guests);
+    const left = e.capacity - (await activeCount(t, eid));
+    if (gs.length > left) throw bad(left > 0 ? `Sajnos csak ${left} szabad hely maradt.` : 'Sajnos az esemény betelt.');
+    await checkQuota(t, eid, countByType(gs));
+    let code;
+    for (let i = 0; i < 20; i++) {
+      code = 'NY-' + randomCode(5);
+      if (!(await t.one('SELECT 1 AS x FROM registrations WHERE code=$1', [code]))) break;
+    }
+    const r = await t.one('INSERT INTO registrations (event_id, code, consent, source) VALUES ($1,$2,$3,$4) RETURNING id', [eid, code, body.consent === true, source]);
+    let total = 0;
+    for (const [i, g] of gs.entries()) {
+      await t.run('INSERT INTO guests (registration_id, event_id, pos, code, name, ticket_type_id, answers) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)',
+        [r.id, eid, i + 1, `${code}-${i + 1}`, g.name, g.tt, JSON.stringify(g.a)]);
+      total += Number((await t.one('SELECT price FROM ticket_types WHERE id=$1', [g.tt])).price);
+    }
+    let paid = false;
+    if (source === 'staff' && body.payNow === true && total > 0) {
+      const method = METHODS.includes(body.method) ? body.method : METHODS[0];
+      await t.run('INSERT INTO payments (registration_id, amount, method, recorded_by) VALUES ($1,$2,$3,$4)', [r.id, total, method, who]);
+      paid = true;
+    }
+    await log(t, eid, who, `Új jelentkezés: ${gs[0].name} (${gs.length} fő)${paid ? ', befizetve' : ''}`);
+    return { regId: r.id, code, email: gs[0].a.email || null };
+  });
+  await mail.sendTemplate(res.regId, 'confirm', who);
+  return res;
+}
+
+R('POST', '/api/events/:eid/registrations', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'edit');
+  const r = await createRegistration(eid, ctx.body, ctx.user.name, 'staff');
+  return { id: String(r.regId), code: r.code, email: r.email };
+});
+
+R('PUT', '/api/registrations/:rid', 'user', async (ctx) => {
+  const rid = id(ctx.params.rid);
+  const eid = await eventOf('registrations', rid);
+  await need(ctx.user, eid, 'edit');
+  await db.tx(async (t) => {
+    await t.q('SELECT pg_advisory_xact_lock($1)', [eid]);
+    const reg = await t.one('SELECT * FROM registrations WHERE id=$1', [rid]);
+    const e = await t.one('SELECT capacity FROM events WHERE id=$1', [eid]);
+    const gs = await parseGuests(t, eid, ctx.body.guests);
+    const old = await t.q('SELECT id, pos FROM guests WHERE registration_id=$1 ORDER BY pos', [rid]);
+    if (!reg.cancelled && gs.length > old.length && gs.length - old.length > e.capacity - (await activeCount(t, eid))) throw bad('Nincs elég szabad hely a további vendégekhez.');
+    if (!reg.cancelled) await checkQuota(t, eid, countByType(gs), rid);
+    for (const [i, g] of gs.entries()) {
+      if (old[i]) await t.run('UPDATE guests SET name=$2, ticket_type_id=$3, answers=$4::jsonb WHERE id=$1', [old[i].id, g.name, g.tt, JSON.stringify(g.a)]);
+      else await t.run('INSERT INTO guests (registration_id, event_id, pos, code, name, ticket_type_id, answers) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)',
+        [rid, eid, i + 1, `${reg.code}-${i + 1}`, g.name, g.tt, JSON.stringify(g.a)]);
+    }
+    await t.run('DELETE FROM guests WHERE registration_id=$1 AND pos>$2', [rid, gs.length]);
+    await log(t, eid, ctx.user.name, `Jelentkezés módosítva: ${gs[0].name}`);
+  });
+  return { ok: true };
+});
+
+R('POST', '/api/registrations/:rid/cancel', 'user', async (ctx) => {
+  const rid = id(ctx.params.rid);
+  const eid = await eventOf('registrations', rid);
+  await need(ctx.user, eid, 'edit');
+  await db.tx(async (t) => {
+    await t.run('UPDATE registrations SET cancelled=true WHERE id=$1', [rid]);
+    await t.run('UPDATE guests SET table_id=NULL WHERE registration_id=$1', [rid]);
+    const b = await t.one('SELECT name FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1', [rid]);
+    await log(t, eid, ctx.user.name, `Jelentkezés lemondva: ${b.name}`);
+  });
+  return { ok: true };
+});
+R('POST', '/api/registrations/:rid/restore', 'user', async (ctx) => {
+  const rid = id(ctx.params.rid);
+  const eid = await eventOf('registrations', rid);
+  await need(ctx.user, eid, 'edit');
+  await db.tx(async (t) => {
+    await t.q('SELECT pg_advisory_xact_lock($1)', [eid]);
+    const n = Number((await t.one('SELECT COUNT(*)::int AS c FROM guests WHERE registration_id=$1', [rid])).c);
+    const e = await t.one('SELECT capacity FROM events WHERE id=$1', [eid]);
+    if (n > e.capacity - (await activeCount(t, eid))) throw bad('Nincs elég szabad hely a visszaállításhoz.');
+    await checkQuota(t, eid, countByType((await t.q('SELECT ticket_type_id AS tt FROM guests WHERE registration_id=$1', [rid]))), rid);
+    await t.run('UPDATE registrations SET cancelled=false WHERE id=$1', [rid]);
+    const b = await t.one('SELECT name FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1', [rid]);
+    await log(t, eid, ctx.user.name, `Jelentkezés visszaállítva: ${b.name}`);
+  });
+  return { ok: true };
+});
+R('POST', '/api/registrations/:rid/resend', 'user', async (ctx) => {
+  const rid = id(ctx.params.rid);
+  const eid = await eventOf('registrations', rid);
+  await need(ctx.user, eid, 'edit');
+  const n = await mail.sendTemplate(rid, 'confirm', ctx.user.name);
+  if (!n) throw bad('A foglalónak nincs e-mail címe.');
+  const b = await db.one(`SELECT answers->>'email' AS email FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1`, [rid]);
+  await log(db, eid, ctx.user.name, `Visszaigazolás újraküldve: ${b.email}`);
+  return { email: b.email };
+});
+
+// ---------------------------------------------------------------- befizetések
+R('POST', '/api/registrations/:rid/payments', 'user', async (ctx) => {
+  const rid = id(ctx.params.rid);
+  const eid = await eventOf('registrations', rid);
+  await need(ctx.user, eid, 'edit');
+  const amount = int(ctx.body.amount, 'összeg', { min: 1, max: 10_000_000 });
+  const method = METHODS.includes(ctx.body.method) ? ctx.body.method : null;
+  if (!method) throw bad('Hibás fizetési mód.');
+  const res = await db.tx(async (t) => {
+    const reg = await t.one('SELECT * FROM registrations WHERE id=$1', [rid]);
+    if (reg.cancelled) throw bad('Lemondott jelentkezéshez nem rögzíthető befizetés.');
+    const before = await regMoney(t, rid);
+    await t.run('INSERT INTO payments (registration_id, amount, method, recorded_by) VALUES ($1,$2,$3,$4)', [rid, amount, method, ctx.user.name]);
+    const after = await regMoney(t, rid);
+    const b = await t.one('SELECT name FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1', [rid]);
+    await log(t, eid, ctx.user.name, `Befizetés rögzítve: ${b.name}, ${ft(amount)} (${method.toLowerCase()})`);
+    return { becamePaid: !fullyPaid(before) && fullyPaid(after) };
+  });
+  let email = null;
+  if (res.becamePaid && await mail.sendTemplate(rid, 'confirm', ctx.user.name))
+    email = (await db.one(`SELECT answers->>'email' AS email FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1`, [rid])).email;
+  return { ok: true, email };
+});
+R('DELETE', '/api/payments/:pid', 'user', async (ctx) => {
+  const pid = id(ctx.params.pid);
+  const p = await db.one('SELECT p.*, r.event_id FROM payments p JOIN registrations r ON r.id=p.registration_id WHERE p.id=$1', [pid]);
+  if (!p) throw notFound('befizetés');
+  await need(ctx.user, p.event_id, 'edit');
+  await db.run('DELETE FROM payments WHERE id=$1', [pid]);
+  const b = await db.one('SELECT name FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1', [p.registration_id]);
+  await log(db, p.event_id, ctx.user.name, `Befizetés törölve: ${b.name}, ${ft(p.amount)}`);
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- ülésrend
+R('POST', '/api/events/:eid/tables', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'edit');
+  const name = str(ctx.body.name || 'Új asztal', 'asztal neve', { min: 1, max: 60 });
+  const shape = ctx.body.shape === 'rect' ? 'rect' : 'round';
+  const seats = int(ctx.body.seats ?? 8, 'férőhely', { min: 1, max: 40 });
+  const t = await db.one('INSERT INTO seat_tables (event_id, name, shape, seats, x, y) VALUES ($1,$2,$3,$4,25,52) RETURNING id', [eid, name, shape, seats]);
+  await log(db, eid, ctx.user.name, `Új asztal: ${name}`);
+  return { id: String(t.id) };
+});
+R('PATCH', '/api/tables/:tid', 'user', async (ctx) => {
+  const tid = id(ctx.params.tid);
+  const eid = await eventOf('seat_tables', tid);
+  await need(ctx.user, eid, 'edit');
+  const t = await db.one('SELECT * FROM seat_tables WHERE id=$1', [tid]);
+  const b = ctx.body;
+  const name = b.name !== undefined ? str(b.name, 'asztal neve', { min: 1, max: 60 }) : t.name;
+  let seats = Number(t.seats);
+  if (b.seats !== undefined) {
+    seats = int(b.seats, 'férőhely', { min: 1, max: 40 });
+    const occ = Number((await db.one('SELECT COUNT(*)::int AS c FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.table_id=$1 AND NOT r.cancelled', [tid])).c);
+    if (seats < occ) throw bad(`Ennél az asztalnál már ${occ} vendég ül.`);
+  }
+  const num = (v, d) => { if (v === undefined) return Number(d); const n = Number(v); if (!isFinite(n)) throw bad('Hibás pozíció.'); return Math.min(100, Math.max(0, Math.round(n * 10) / 10)); };
+  await db.run('UPDATE seat_tables SET name=$2, seats=$3, x=$4, y=$5 WHERE id=$1', [tid, name, seats, num(b.x, t.x), num(b.y, t.y)]);
+  return { ok: true };
+});
+R('DELETE', '/api/tables/:tid', 'user', async (ctx) => {
+  const tid = id(ctx.params.tid);
+  const eid = await eventOf('seat_tables', tid);
+  await need(ctx.user, eid, 'edit');
+  const t = await db.one('DELETE FROM seat_tables WHERE id=$1 RETURNING name', [tid]);
+  await log(db, eid, ctx.user.name, `Asztal törölve: ${t.name}`);
+  return { ok: true };
+});
+R('POST', '/api/events/:eid/seat', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'edit');
+  const ids = Array.isArray(ctx.body.guestIds) ? [...new Set(ctx.body.guestIds.map((v) => id(v, 'vendég')))] : [];
+  if (!ids.length || ids.length > 100) throw bad('Nincs kiválasztott vendég.');
+  const tableId = ctx.body.tableId == null || ctx.body.tableId === '' ? null : id(ctx.body.tableId, 'asztal');
+  await db.tx(async (t) => {
+    await t.q('SELECT pg_advisory_xact_lock($1)', [eid]);
+    const gs = await t.q('SELECT g.id, g.name FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.id = ANY($1::int[]) AND g.event_id=$2 AND NOT r.cancelled', [ids, eid]);
+    if (gs.length !== ids.length) throw bad('Néhány vendég nem ehhez az eseményhez tartozik, vagy lemondta a részvételt.');
+    let tname = null;
+    if (tableId) {
+      const tb = await t.one('SELECT * FROM seat_tables WHERE id=$1 AND event_id=$2', [tableId, eid]);
+      if (!tb) throw notFound('asztal');
+      const occ = Number((await t.one('SELECT COUNT(*)::int AS c FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.table_id=$1 AND NOT r.cancelled AND NOT (g.id = ANY($2::int[]))', [tableId, ids])).c);
+      const free = tb.seats - occ;
+      if (gs.length > free) throw bad(free > 0 ? `${tb.name}: csak ${free} szabad hely van, a csoport ${gs.length} fős.` : `${tb.name} megtelt.`);
+      tname = tb.name;
+    }
+    await t.run('UPDATE guests SET table_id=$1 WHERE id = ANY($2::int[])', [tableId, ids]);
+    await log(t, eid, ctx.user.name, tname ? `Ültetés: ${gs.map((g) => g.name).join(', ')} → ${tname}` : `Ültetés: ${gs.map((g) => g.name).join(', ')} levéve`);
+  });
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- tömeges műveletek
+R('POST', '/api/events/:eid/bulk', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'edit');
+  const action = ctx.body.action;
+  if (!['cancel', 'restore'].includes(action)) throw bad('Ismeretlen művelet.');
+  const ids = Array.isArray(ctx.body.ids) ? [...new Set(ctx.body.ids.map((v) => id(v, 'jelentkezés')))] : [];
+  if (!ids.length) throw bad('Nincs kiválasztott jelentkezés.');
+  if (ids.length > 500) throw bad('Egyszerre legfeljebb 500 jelentkezés kezelhető.');
+  const out = await db.tx(async (t) => {
+    await t.q('SELECT pg_advisory_xact_lock($1)', [eid]);
+    const e = await t.one('SELECT capacity, anonymized FROM events WHERE id=$1', [eid]);
+    if (e.anonymized) throw bad('Ez az esemény már lezárult.');
+    const regs = await t.q('SELECT id, cancelled FROM registrations WHERE id = ANY($1::int[]) AND event_id=$2', [ids, eid]);
+    if (regs.length !== ids.length) throw bad('Néhány jelentkezés nem ehhez az eseményhez tartozik.');
+    const target = regs.filter((r) => r.cancelled === (action === 'restore'));
+    if (!target.length) return { changed: 0, skipped: regs.length };
+    const tids = target.map((r) => r.id);
+    if (action === 'restore') {
+      // a létszámkeretet és a jegytípus-kereteket együtt, egyben kell nézni
+      const gs = await t.q('SELECT ticket_type_id AS tt FROM guests WHERE registration_id = ANY($1::int[])', [tids]);
+      if (gs.length > e.capacity - (await activeCount(t, eid))) throw bad('Nincs elég szabad hely az összes visszaállításához.');
+      const want = countByType(gs);
+      for (const row of await soldByType(t, eid)) {
+        if (row.quota == null) continue;
+        const add = want.get(Number(row.id)) || 0;
+        if (!add) continue;
+        const free = Number(row.quota) - Number(row.sold);
+        if (add > free) throw bad(`${row.name}: csak ${Math.max(0, free)} fér még bele, ${add} kellene.`);
+      }
+    }
+    await t.run('UPDATE registrations SET cancelled=$2 WHERE id = ANY($1::int[])', [tids, action === 'cancel']);
+    if (action === 'cancel') await t.run('UPDATE guests SET table_id=NULL WHERE registration_id = ANY($1::int[])', [tids]);
+    await log(t, eid, ctx.user.name, `${target.length} jelentkezés ${action === 'cancel' ? 'lemondva' : 'visszaállítva'} (tömeges művelet)`);
+    return { changed: target.length, skipped: regs.length - target.length };
+  });
+  return out;
+});
+
+/** Bál előtti levél a megadott jelentkezéseknek (ids nélkül: mindenkinek). */
+R('POST', '/api/events/:eid/send-pre-some', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'edit');
+  const ids = Array.isArray(ctx.body.ids) ? [...new Set(ctx.body.ids.map((v) => id(v, 'jelentkezés')))] : [];
+  if (!ids.length) throw bad('Nincs kiválasztott jelentkezés.');
+  if (ids.length > 500) throw bad('Egyszerre legfeljebb 500 jelentkezés kezelhető.');
+  const rows = await db.q(`SELECT g.id, g.registration_id FROM guests g JOIN registrations r ON r.id=g.registration_id
+    WHERE g.event_id=$1 AND NOT r.cancelled AND r.id = ANY($2::int[]) AND COALESCE(g.answers->>'email','') <> ''`, [eid, ids]);
+  const byReg = new Map();
+  for (const r of rows) { if (!byReg.has(r.registration_id)) byReg.set(r.registration_id, []); byReg.get(r.registration_id).push(r.id); }
+  let n = 0;
+  for (const [rid, gids] of byReg) n += await mail.sendTemplate(rid, 'pre', ctx.user.name, gids);
+  await log(db, eid, ctx.user.name, `Bál előtti levél kiküldve ${n} címzettnek (kijelölt jelentkezések)`);
+  return { queued: n, smtp: mail.smtpConfigured() };
+});
+
+// ---------------------------------------------------------------- automatikus ültetés
+/** Csoportonként (jelentkezésenként) ülteti le a még hely nélküli vendégeket. A már leültetetteket nem mozgatja. */
+R('POST', '/api/events/:eid/autoseat', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'edit');
+  const out = await db.tx(async (t) => {
+    await t.q('SELECT pg_advisory_xact_lock($1)', [eid]);
+    const tables = await t.q('SELECT id, name, seats FROM seat_tables WHERE event_id=$1 ORDER BY id', [eid]);
+    if (!tables.length) throw bad('Előbb vegyél fel asztalokat.');
+    const taken = await t.q(`SELECT g.table_id, COUNT(*)::int AS c FROM guests g JOIN registrations r ON r.id=g.registration_id
+      WHERE g.event_id=$1 AND NOT r.cancelled AND g.table_id IS NOT NULL GROUP BY g.table_id`, [eid]);
+    const free = new Map(tables.map((tb) => [Number(tb.id), Number(tb.seats)]));
+    for (const row of taken) free.set(Number(row.table_id), (free.get(Number(row.table_id)) || 0) - Number(row.c));
+
+    const gs = await t.q(`SELECT g.id, g.registration_id, g.pos FROM guests g JOIN registrations r ON r.id=g.registration_id
+      WHERE g.event_id=$1 AND NOT r.cancelled AND g.table_id IS NULL ORDER BY g.registration_id, g.pos`, [eid]);
+    const groups = [];
+    for (const g of gs) {
+      const last = groups[groups.length - 1];
+      if (last && last.rid === g.registration_id) last.ids.push(Number(g.id));
+      else groups.push({ rid: g.registration_id, ids: [Number(g.id)] });
+    }
+    // nagy csoportok előre: nekik nehezebb egyben helyet találni
+    groups.sort((a, b) => b.ids.length - a.ids.length);
+
+    const plan = new Map(); // asztal id -> vendég id-k
+    let seated = 0, split = 0;
+    const put = (tid, ids) => { if (!plan.has(tid)) plan.set(tid, []); plan.get(tid).push(...ids); free.set(tid, free.get(tid) - ids.length); seated += ids.length; };
+    const bestFit = (n) => {
+      // a legszorosabb asztal, ahová a csoport még egyben befér
+      let best = null;
+      for (const [tid, f] of free) if (f >= n && (best === null || f < free.get(best))) best = tid;
+      return best;
+    };
+    for (const grp of groups) {
+      const fit = bestFit(grp.ids.length);
+      if (fit !== null) { put(fit, grp.ids); continue; }
+      // nem fér egyben: a legnagyobb asztalokra bontjuk szét
+      let rest = grp.ids.slice(), used = false;
+      while (rest.length) {
+        let big = null;
+        for (const [tid, f] of free) if (f > 0 && (big === null || f > free.get(big))) big = tid;
+        if (big === null) break;
+        const take = rest.splice(0, Math.min(free.get(big), rest.length));
+        put(big, take); used = true;
+      }
+      if (used) split++;
+    }
+    for (const [tid, ids] of plan) await t.run('UPDATE guests SET table_id=$1 WHERE id = ANY($2::int[])', [tid, ids]);
+    const leftOut = gs.length - seated;
+    if (seated) await log(t, eid, ctx.user.name, `Automatikus ültetés: ${seated} vendég leültetve${split ? `, ebből ${split} csoport több asztalra osztva` : ''}${leftOut ? `, ${leftOut} vendégnek nem jutott hely` : ''}`);
+    return { seated, split, leftOut, pending: gs.length };
+  });
+  return out;
+});
+
+// ---------------------------------------------------------------- beléptetés
+R('POST', '/api/events/:eid/checkin', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'any');
+  const code = str(ctx.body.code, 'kód', { min: 1, max: 80 }).toUpperCase().replace(/\s+/g, '');
+  const op = ctx.body.op === undefined || ctx.body.op === null ? null : str(ctx.body.op, 'művelet azonosító', { min: 1, max: 40 });
+  const g = await db.one(`SELECT g.*, r.cancelled, tt.name AS ticket, st.name AS table_name
+    FROM guests g JOIN registrations r ON r.id=g.registration_id JOIN ticket_types tt ON tt.id=g.ticket_type_id LEFT JOIN seat_tables st ON st.id=g.table_id
+    WHERE g.event_id=$1 AND g.code=$2`, [eid, code]);
+  if (!g) return { status: 'unknown', code };
+  const base = { name: g.name, code: g.code, ticket: g.ticket, table: g.table_name };
+  if (g.cancelled) return { status: 'cancelled', ...base };
+  if (op && g.checkin_op === op) { const m0 = await regMoney(db, g.registration_id); return { status: 'ok', ...base, remaining: Math.max(0, m0.total - m0.paid) }; }
+  const upd = await db.one('UPDATE guests SET checked_in_at=now(), checkin_op=COALESCE($2, checkin_op) WHERE id=$1 AND checked_in_at IS NULL RETURNING checked_in_at', [g.id, op]);
+  if (!upd) return { status: 'already', ...base, at: ms(g.checked_in_at) };
+  await log(db, eid, ctx.user.name, `Beléptetve QR-kóddal: ${g.name}`);
+  const m = await regMoney(db, g.registration_id);
+  return { status: 'ok', ...base, remaining: Math.max(0, m.total - m.paid) };
+});
+/** Offline sorban állt beléptetések kiküldése. Ugyanaz a művelet kétszer küldve
+    nem ad hamis "már bent van" választ: a művelet azonosítója a vendég sorában marad. */
+R('POST', '/api/events/:eid/checkin-batch', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'any');
+  const ops = Array.isArray(ctx.body.ops) ? ctx.body.ops : [];
+  if (!ops.length) throw bad('Nincs kiküldendő beléptetés.');
+  if (ops.length > 200) throw bad('Egyszerre legfeljebb 200 beléptetés küldhető.');
+  const results = [];
+  let fresh = 0;
+  for (const raw of ops) {
+    const o = raw && typeof raw === 'object' ? raw : {};
+    const op = str(o.op, 'művelet azonosító', { min: 1, max: 40 });
+    const code = str(o.code, 'kód', { min: 1, max: 80 }).toUpperCase().replace(/\s+/g, '');
+    const atMs = Number(o.at);
+    const at = Number.isFinite(atMs) && atMs > 0 ? new Date(Math.min(atMs, Date.now())) : new Date();
+    const g = await db.one(`SELECT g.*, r.cancelled, tt.name AS ticket, st.name AS table_name
+      FROM guests g JOIN registrations r ON r.id=g.registration_id JOIN ticket_types tt ON tt.id=g.ticket_type_id LEFT JOIN seat_tables st ON st.id=g.table_id
+      WHERE g.event_id=$1 AND g.code=$2`, [eid, code]);
+    if (!g) { results.push({ op, code, status: 'unknown' }); continue; }
+    const base = { op, code, name: g.name, ticket: g.ticket, table: g.table_name };
+    if (g.checkin_op === op) { results.push({ ...base, status: 'ok', at: ms(g.checked_in_at) }); continue; }
+    if (g.cancelled) { results.push({ ...base, status: 'cancelled' }); continue; }
+    const upd = await db.one(
+      'UPDATE guests SET checked_in_at=$2, checkin_op=$3 WHERE id=$1 AND checked_in_at IS NULL RETURNING checked_in_at',
+      [g.id, at, op]);
+    if (!upd) { results.push({ ...base, status: 'already', at: ms(g.checked_in_at) }); continue; }
+    fresh++;
+    results.push({ ...base, status: 'ok', at: ms(upd.checked_in_at) });
+  }
+  if (fresh) await log(db, eid, ctx.user.name, `${fresh} offline beléptetés szinkronizálva`);
+  return { results };
+});
+
+R('POST', '/api/guests/:gid/checkin', 'user', async (ctx) => {
+  const gid = id(ctx.params.gid);
+  const eid = await eventOf('guests', gid);
+  await need(ctx.user, eid, 'any');
+  const on = ctx.body.in === true;
+  const g = await db.one(`UPDATE guests SET checked_in_at=${on ? 'COALESCE(checked_in_at, now())' : 'NULL'} WHERE id=$1 RETURNING name`, [gid]);
+  await log(db, eid, ctx.user.name, on ? `Beléptetve: ${g.name}` : `Beléptetés visszavonva: ${g.name}`);
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- e-mail
+R('POST', '/api/events/:eid/send-pre', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'edit');
+  const rows = await db.q(`SELECT g.id, g.registration_id FROM guests g JOIN registrations r ON r.id=g.registration_id
+    WHERE g.event_id=$1 AND NOT r.cancelled AND COALESCE(g.answers->>'email','') <> ''`, [eid]);
+  const byReg = new Map();
+  for (const r of rows) { if (!byReg.has(r.registration_id)) byReg.set(r.registration_id, []); byReg.get(r.registration_id).push(r.id); }
+  let n = 0;
+  for (const [rid, gids] of byReg) n += await mail.sendTemplate(rid, 'pre', ctx.user.name, gids);
+  await log(db, eid, ctx.user.name, `Bál előtti levél kiküldve ${n} címzettnek`);
+  return { queued: n, smtp: mail.smtpConfigured() };
+});
+
+// ---------------------------------------------------------------- adatvédelem
+async function anonymize(eid, who) {
+  await db.tx(async (t) => {
+    const gs = await t.q('SELECT id, name FROM guests WHERE event_id=$1 ORDER BY id', [eid]);
+    for (const [i, g] of gs.entries()) {
+      const nn = `Vendég ${i + 1}`;
+      await t.run(`UPDATE guests SET name=$2, answers='{}'::jsonb WHERE id=$1`, [g.id, nn]);
+      if (g.name) await t.run('UPDATE audit_log SET text=replace(text, $2, $3) WHERE event_id=$1', [eid, g.name, nn]);
+    }
+    await t.run('DELETE FROM emails_sent WHERE event_id=$1', [eid]);
+    await t.run('UPDATE events SET anonymized=true, is_open=false WHERE id=$1', [eid]);
+    await log(t, eid, who, 'Személyes adatok anonimizálva');
+  });
+}
+R('POST', '/api/events/:eid/anonymize', 'admin', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'admin');
+  await anonymize(eid, ctx.user.name);
+  return { ok: true };
+});
+async function autoAnonymize() {
+  const due = await db.q(`SELECT id FROM events WHERE NOT anonymized AND event_date + gdpr_days < CURRENT_DATE`);
+  for (const e of due) { await anonymize(e.id, 'Automatikus adattörlés'); console.log(`Esemény #${e.id} adatai anonimizálva (lejárt a megőrzési idő).`); }
+}
+
+// ---------------------------------------------------------------- nyilvános jelentkezés
+async function publicEvent(slug) {
+  const e = await db.one('SELECT * FROM events WHERE slug=$1', [String(slug).slice(0, 80)]);
+  if (!e) throw notFound('esemény');
+  return e;
+}
+R('GET', '/api/public/:slug', 'public', async (ctx) => {
+  const e = await publicEvent(ctx.params.slug);
+  const [tts, fields] = await Promise.all([
+    db.q(`SELECT tt.id, tt.name, tt.price, tt.quota,
+       (SELECT COUNT(*)::int FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.ticket_type_id=tt.id AND NOT r.cancelled) AS sold
+     FROM ticket_types tt WHERE tt.event_id=$1 ORDER BY tt.sort, tt.id`, [e.id]),
+    db.q('SELECT key, label, type, required, who, options FROM form_fields WHERE event_id=$1 ORDER BY sort, key', [e.id]),
+  ]);
+  return {
+    name: e.name, date: isoDate(e.event_date), time: e.event_time, venue: e.venue,
+    open: e.is_open && !e.anonymized, left: Math.max(0, e.capacity - (await activeCount(db, e.id))), gdprText: e.gdpr_text,
+    tts: tts.map((t) => ({ id: String(t.id), name: t.name, price: Number(t.price), left: t.quota == null ? null : Math.max(0, Number(t.quota) - Number(t.sold)) })),
+    fields: fields.map((f) => ({ id: f.key, label: f.label, type: f.type, req: f.required, who: f.who, opts: f.options || [] })),
+  };
+});
+R('POST', '/api/public/:slug/register', 'public', async (ctx) => {
+  ctx.limit('public', 20, 10 * 60_000);
+  const e = await publicEvent(ctx.params.slug);
+  const r = await createRegistration(e.id, { guests: ctx.body.guests, consent: ctx.body.consent === true }, 'Jelentkezési oldal', 'public');
+  return { ok: true, email: r.email };
+});
+
+// ---------------------------------------------------------------- indulás
+async function ensureAdmin() {
+  const n = await db.one('SELECT COUNT(*)::int AS c FROM users');
+  if (Number(n.c) > 0) return;
+  const email = process.env.ADMIN_EMAIL, pw = process.env.ADMIN_PASSWORD;
+  if (!email || !pw || pw.length < 8) {
+    console.warn('Nincs még felhasználó. Állítsd be az ADMIN_EMAIL és ADMIN_PASSWORD (legalább 8 karakter) változót, és indítsd újra.');
+    return;
+  }
+  await db.run(`INSERT INTO users (name, email, role, pass_hash) VALUES ($1,$2,'admin',$3)`, [process.env.ADMIN_NAME || 'Adminisztrátor', email, await hashPassword(pw)]);
+  console.log(`Első adminisztrátor létrehozva: ${email}`);
+}
+function startJobs() {
+  const run = () => Promise.all([autoAnonymize(), db.run('DELETE FROM sessions WHERE expires_at < now()')]).catch((e) => console.error('Háttérfeladat hiba:', e.message));
+  run();
+  return setInterval(run, 60 * 60 * 1000);
+}
+
+module.exports = { routes, ensureAdmin, startJobs };

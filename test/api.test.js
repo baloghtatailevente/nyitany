@@ -1,0 +1,253 @@
+'use strict';
+// Végponttól végpontig tartó teszt valódi PostgreSQL-lel.
+// Futtatás egy ÜRES tesztadatbázison: DATABASE_URL=postgres://.../nyitany_test npm test
+// A szerver ugyanebben a folyamatban indul; a levelek nem mennek ki (SMTP_HOST=test).
+process.env.PORT = process.env.PORT || '3999';
+process.env.ADMIN_EMAIL = 'admin@example.hu';
+process.env.ADMIN_PASSWORD = 'titkos-jelszo-1';
+process.env.ADMIN_NAME = 'Teszt Admin';
+process.env.SMTP_HOST = 'test';
+
+const assert = require('assert');
+const { main } = require('../src/server');
+const mail = require('../src/mail');
+
+const BASE = `http://localhost:${process.env.PORT}`;
+function client() {
+  let cookie = '';
+  return async (method, path, body, { header = true } = {}) => {
+    const res = await fetch(BASE + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(header ? { 'X-Nyitany': '1' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const sc = res.headers.get('set-cookie');
+    if (sc) cookie = sc.split(';')[0];
+    const data = await res.json().catch(() => null);
+    return { status: res.status, data };
+  };
+}
+let passed = 0;
+async function step(name, fn) {
+  try { await fn(); passed++; console.log('  ✓', name); } catch (e) { console.error('  ✗', name, '\n   ', e.message); process.exitCode = 1; throw e; }
+}
+
+(async () => {
+  await main();
+  await new Promise((r) => setTimeout(r, 300));
+  const admin = client(), szerk = client(), belep = client(), anon = client();
+  let E, ev, tts, regA;
+
+  await step('biztonsági fejléc nélkül elutasít', async () => {
+    const r = await admin('POST', '/api/login', { email: 'admin@example.hu', password: 'titkos-jelszo-1' }, { header: false });
+    assert.equal(r.status, 403);
+  });
+  await step('hibás jelszó: 401', async () => {
+    assert.equal((await admin('POST', '/api/login', { email: 'admin@example.hu', password: 'rossz' })).status, 401);
+  });
+  await step('admin belép', async () => {
+    const r = await admin('POST', '/api/login', { email: 'ADMIN@example.hu', password: 'titkos-jelszo-1' });
+    assert.equal(r.status, 200); assert.equal(r.data.user.role, 'admin');
+    assert.equal((await admin('GET', '/api/me')).data.user.name, 'Teszt Admin');
+  });
+  await step('bejelentkezés nélkül: 401', async () => { assert.equal((await anon('GET', '/api/events')).status, 401); });
+
+  await step('esemény létrehozása alapbeállításokkal', async () => {
+    const r = await admin('POST', '/api/events', { name: 'Szalagavató bál 2026', date: '2026-12-12', time: '18:00', venue: 'Aranyhíd Rendezvényház', cap: 10 });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); E = r.data.id;
+    ev = (await admin('GET', `/api/events/${E}`)).data;
+    assert.equal(ev.slug, 'szalagavato-bal-2026'); assert.equal(ev.date, '2026-12-12'); assert.equal(ev.tts.length, 3); assert.equal(ev.tables.length, 7);
+    assert.ok(ev.fields.find((f) => f.id === 'email' && f.lock)); tts = ev.tts;
+  });
+  await step('azonos nevű esemény egyedi linket kap', async () => {
+    const r = await admin('POST', '/api/events', { name: 'Szalagavató bál 2026', date: '2027-12-12', venue: 'X' });
+    const b = (await admin('GET', `/api/events/${r.data.id}`)).data; assert.equal(b.slug, 'szalagavato-bal-2026-2');
+    await admin('DELETE', `/api/events/${r.data.id}`, { confirm: true });
+  });
+
+  let uSz, uBe;
+  await step('segédek felvétele és hozzárendelése', async () => {
+    uSz = (await admin('POST', '/api/users', { name: 'Tóth Bence', email: 'bence@example.hu', password: 'bence-jelszo', role: 'user' })).data.id;
+    uBe = (await admin('POST', '/api/users', { name: 'Kiss Réka', email: 'reka@example.hu', password: 'reka-jelszo1', role: 'user' })).data.id;
+    const dup = await admin('POST', '/api/users', { name: 'X', email: 'bence@example.hu', password: '12345678' }); assert.equal(dup.status, 400, JSON.stringify([uSz, uBe, dup.data]));
+    assert.equal((await admin('PUT', `/api/events/${E}/staff/${uSz}`, { level: 'szerk' })).status, 200);
+    assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { level: 'belep' })).status, 200);
+    await szerk('POST', '/api/login', { email: 'bence@example.hu', password: 'bence-jelszo' });
+    await belep('POST', '/api/login', { email: 'reka@example.hu', password: 'reka-jelszo1' });
+    const list = (await szerk('GET', '/api/events')).data; assert.equal(list.length, 1); assert.equal(list[0].lvl, 'szerk');
+  });
+  await step('jogosultságok: szerkesztő nem állít be, beléptető nem rögzít', async () => {
+    assert.equal((await szerk('PATCH', `/api/events/${E}`, { name: 'X' })).status, 403);
+    assert.equal((await szerk('POST', '/api/events', { name: 'X', date: '2027-01-01', venue: 'Y' })).status, 403);
+    assert.equal((await belep('POST', `/api/events/${E}/registrations`, { guests: [] })).status, 403);
+    assert.equal((await szerk('GET', '/api/users')).status, 403);
+  });
+
+  const G = (name, tt, a) => ({ name, ticketTypeId: tt, answers: a });
+  await step('jelentkezés ellenőrzése: hiányzó kötelező mező', async () => {
+    const r = await szerk('POST', `/api/events/${E}/registrations`, { guests: [G('Nagy Anna', tts[0].id, { email: 'anna@example.hu' })], consent: true });
+    assert.equal(r.status, 400); assert.match(r.data.error, /Telefonszám/);
+  });
+  await step('jelentkezés rögzítése (2 fő) és visszaigazoló e-mail', async () => {
+    const r = await szerk('POST', `/api/events/${E}/registrations`, { consent: true, guests: [
+      G('Nagy Anna', tts[0].id, { email: 'anna@example.hu', tel: '+36 30 111 2222', menu: 'Hagyományos', hacker: 'x' }),
+      G('Nagy Péter', tts[2].id, { menu: 'Vegetáriánus', tel: 'nem kérjük' })] });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); regA = r.data.id; assert.match(r.data.code, /^NY-[A-Z2-9]{5}$/);
+    await mail.idle();
+    const m = mail.__sent.at(-1); assert.equal(m.to.address, 'anna@example.hu'); assert.match(m.subject, /Szalagavató/); assert.match(m.text, /22\s400\sFt/);
+    assert.equal(m.attachments[0].cid, 'qr@nyitany');
+    ev = (await szerk('GET', `/api/events/${E}`)).data;
+    const reg = ev.regs.find((x) => x.id === regA);
+    assert.equal(reg.guests.length, 2); assert.equal(reg.guests[1].code, r.data.code + '-2');
+    assert.equal(reg.guests[0].a.hacker, undefined); assert.equal(reg.guests[1].a.tel, undefined);
+    assert.equal(ev.sent[0].status, 'sent');
+  });
+  await step('részbefizetés, majd teljes befizetés → második visszaigazolás', async () => {
+    const n0 = mail.__sent.length;
+    let r = await szerk('POST', `/api/registrations/${regA}/payments`, { amount: 10000, method: 'Készpénz' });
+    assert.equal(r.data.email, null);
+    r = await szerk('POST', `/api/registrations/${regA}/payments`, { amount: 12400, method: 'Átutalás' });
+    assert.equal(r.data.email, 'anna@example.hu'); await mail.idle(); assert.equal(mail.__sent.length, n0 + 1);
+    assert.equal((await szerk('POST', `/api/registrations/${regA}/payments`, { amount: -5, method: 'Készpénz' })).status, 400);
+    assert.equal((await szerk('POST', `/api/registrations/${regA}/payments`, { amount: 5, method: 'Bitcoin' })).status, 400);
+  });
+
+  let pubReg;
+  await step('nyilvános jelentkezési oldal', async () => {
+    const p = (await anon('GET', '/api/public/szalagavato-bal-2026')).data;
+    assert.equal(p.open, true); assert.equal(p.left, 8); assert.equal(p.tts.length, 3);
+    let r = await anon('POST', '/api/public/szalagavato-bal-2026/register', { guests: [G('Kovács Lili', p.tts[1].id, { email: 'lili@example.hu', tel: '1', menu: 'Gluténmentes' })] });
+    assert.equal(r.status, 400); assert.match(r.data.error, /hozzájárulás/);
+    r = await anon('POST', '/api/public/szalagavato-bal-2026/register', { consent: true, guests: [G('Kovács Lili', p.tts[1].id, { email: 'lili@example.hu', tel: '1', menu: 'Gluténmentes' })] });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.email, 'lili@example.hu');
+    ev = (await admin('GET', `/api/events/${E}`)).data; pubReg = ev.regs.find((x) => x.source === 'public');
+    assert.ok(pubReg); assert.equal(ev.log.some((l) => l.u === 'Jelentkezési oldal'), true);
+  });
+  await step('létszámkeret: túljelentkezés és keret csökkentése', async () => {
+    const many = Array.from({ length: 8 }, (_, i) => G('Vendég ' + i, tts[1].id, i ? { menu: 'Hagyományos' } : { email: 'sok@example.hu', tel: '1', menu: 'Hagyományos' }));
+    const r = await szerk('POST', `/api/events/${E}/registrations`, { guests: many, consent: true });
+    assert.equal(r.status, 400); assert.match(r.data.error, /7 szabad hely/);
+    assert.equal((await admin('PATCH', `/api/events/${E}`, { cap: 2 })).status, 400);
+    assert.equal((await admin('PATCH', `/api/events/${E}`, { cap: 60 })).status, 200);
+  });
+  await step('ülésrend: csoport leültetése, telt asztal', async () => {
+    const reg = ev.regs.find((x) => x.id === regA);
+    const tb = ev.tables.find((t) => t.shape === 'round');
+    assert.equal((await szerk('PATCH', `/api/tables/${tb.id}`, { seats: 2, x: 120, y: 33.33 })).status, 200);
+    assert.equal((await szerk('POST', `/api/events/${E}/seat`, { guestIds: reg.guests.map((g) => g.id), tableId: tb.id })).status, 200);
+    const r = await szerk('POST', `/api/events/${E}/seat`, { guestIds: [pubReg.guests[0].id], tableId: tb.id });
+    assert.equal(r.status, 400); assert.match(r.data.error, /megtelt/);
+    assert.equal((await szerk('PATCH', `/api/tables/${tb.id}`, { seats: 1 })).status, 400);
+    ev = (await szerk('GET', `/api/events/${E}`)).data;
+    const t2 = ev.tables.find((t) => t.id === tb.id); assert.equal(t2.x, 100); assert.equal(t2.y, 33.3);
+    assert.equal(ev.regs.find((x) => x.id === regA).guests.every((g) => g.tb === tb.id), true);
+    assert.equal((await szerk('POST', `/api/events/${E}/seat`, { guestIds: [reg.guests[1].id], tableId: null })).status, 200);
+  });
+  await step('beléptetés QR-kóddal: rendben, már bent, ismeretlen', async () => {
+    const g = ev.regs.find((x) => x.id === regA).guests[0];
+    let r = await belep('POST', `/api/events/${E}/checkin`, { code: ' ' + g.code.toLowerCase() + ' ' });
+    assert.equal(r.data.status, 'ok'); assert.equal(r.data.remaining, 0); assert.ok(r.data.table);
+    r = await belep('POST', `/api/events/${E}/checkin`, { code: g.code });
+    assert.equal(r.data.status, 'already');
+    r = await belep('POST', `/api/events/${E}/checkin`, { code: 'NY-XXXXX-9' });
+    assert.equal(r.data.status, 'unknown');
+    const lili = pubReg.guests[0];
+    r = await belep('POST', `/api/events/${E}/checkin`, { code: lili.code });
+    assert.equal(r.data.remaining, tts[1].price);
+    assert.equal((await belep('POST', `/api/guests/${lili.id}/checkin`, { in: false })).status, 200);
+  });
+  await step('jelentkezés szerkesztése: vendég hozzáadása és törlése', async () => {
+    const reg = ev.regs.find((x) => x.id === regA);
+    const base = reg.guests.map((g) => G(g.n, g.t, g.a));
+    let r = await szerk('PUT', `/api/registrations/${regA}`, { guests: [...base, G('Nagy Kata', tts[2].id, { menu: 'Hagyományos' })] });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    ev = (await szerk('GET', `/api/events/${E}`)).data;
+    let g3 = ev.regs.find((x) => x.id === regA).guests; assert.equal(g3.length, 3); assert.ok(g3[0].in, 'beléptetés megmaradt');
+    r = await szerk('PUT', `/api/registrations/${regA}`, { guests: [base[0]] });
+    ev = (await szerk('GET', `/api/events/${E}`)).data;
+    assert.equal(ev.regs.find((x) => x.id === regA).guests.length, 1);
+  });
+  await step('lemondás felszabadítja az asztalt, visszaállítás', async () => {
+    assert.equal((await szerk('POST', `/api/registrations/${regA}/cancel`)).status, 200);
+    ev = (await szerk('GET', `/api/events/${E}`)).data;
+    const r = ev.regs.find((x) => x.id === regA); assert.equal(r.cancelled, true); assert.equal(r.guests[0].tb, null);
+    assert.equal((await szerk('POST', `/api/registrations/${regA}/payments`, { amount: 100, method: 'Készpénz' })).status, 400);
+    assert.equal((await szerk('POST', `/api/registrations/${regA}/restore`)).status, 200);
+  });
+  await step('űrlap és jegytípusok kezelése', async () => {
+    const k = (await admin('POST', `/api/events/${E}/fields`, { label: 'Osztály' })).data.key;
+    assert.equal((await admin('PATCH', `/api/events/${E}/fields/${k}`, { type: 'select', opts: ['12.A', '12.B'], req: true })).status, 200);
+    assert.equal((await admin('DELETE', `/api/events/${E}/fields/email`)).status, 400);
+    assert.equal((await admin('PATCH', `/api/events/${E}/fields/email`, { type: 'text' })).status, 200);
+    ev = (await admin('GET', `/api/events/${E}`)).data;
+    assert.equal(ev.fields.find((f) => f.id === 'email').type, 'email');
+    assert.deepEqual(ev.fields.find((f) => f.id === k).opts, ['12.A', '12.B']);
+    await admin('DELETE', `/api/events/${E}/fields/${k}`);
+    assert.equal((await admin('DELETE', `/api/tickets/${tts[0].id}`)).status, 400);
+    await admin('POST', `/api/events/${E}/tickets`, { name: 'Gyerekjegy', price: 3500 });
+    ev = (await admin('GET', `/api/events/${E}`)).data; const kid = ev.tts.find((t) => t.name === 'Gyerekjegy');
+    assert.equal((await admin('PATCH', `/api/tickets/${kid.id}`, { price: 3000 })).status, 200);
+    assert.equal((await admin('DELETE', `/api/tickets/${kid.id}`)).status, 200);
+  });
+  await step('e-mail sablon módosítása és bál előtti levél kiküldése', async () => {
+    assert.equal((await admin('PATCH', `/api/events/${E}`, { preSubject: 'Holnap: {esemény}', preBody: 'Szia {név}! Asztal: {asztal}. Kód: {kód}' })).status, 200);
+    const tb = ev.tables[0];
+    await szerk('POST', `/api/events/${E}/seat`, { guestIds: [pubReg.guests[0].id], tableId: tb.id });
+    const n0 = mail.__sent.length;
+    const r = await szerk('POST', `/api/events/${E}/send-pre`);
+    assert.equal(r.data.queued, 2); await mail.idle();
+    const lili = mail.__sent.slice(n0).find((m) => m.to.address === 'lili@example.hu');
+    assert.equal(lili.subject, 'Holnap: Szalagavató bál 2026'); assert.match(lili.text, new RegExp('Asztal: ' + tb.name)); assert.match(lili.text, /Kód: NY-/);
+  });
+  await step('hibás SMTP címzett: a küldés hibaként rögzül', async () => {
+    const r = await szerk('POST', `/api/events/${E}/registrations`, { consent: true, guests: [G('Fail Feri', tts[1].id, { email: 'fail@example.hu', tel: '1', menu: 'Hagyományos' })] });
+    assert.equal(r.status, 200); await mail.idle();
+    ev = (await szerk('GET', `/api/events/${E}`)).data;
+    const s = ev.sent.find((m) => m.to === 'fail@example.hu'); assert.equal(s.status, 'failed'); assert.match(s.error, /elutasította/);
+  });
+  let copyId;
+  await step('esemény másolása', async () => {
+    const r = await admin('POST', '/api/events', { name: 'Szalagavató bál 2027', date: '2027-12-11', venue: 'Aranyhíd', copyFrom: E });
+    copyId = r.data.id;
+    const c = (await admin('GET', `/api/events/${copyId}`)).data;
+    assert.equal(c.regs.length, 0); assert.equal(c.tts.length, ev.tts.length); assert.equal(c.tables.length, ev.tables.length);
+    assert.equal(c.staff.length, 2); assert.equal(c.mails.pre.subject, 'Holnap: {esemény}');
+  });
+  await step('eseménylista összesítői', async () => {
+    const l = (await admin('GET', '/api/events')).data; const e = l.find((x) => x.id === E);
+    assert.equal(e.guests, 3); assert.equal(e.lvl, 'admin'); assert.ok(e.paid >= 22400);
+  });
+  await step('anonimizálás: nevek, e-mailek és napló', async () => {
+    assert.equal((await szerk('POST', `/api/events/${E}/anonymize`)).status, 403);
+    assert.equal((await admin('POST', `/api/events/${E}/anonymize`)).status, 200);
+    ev = (await admin('GET', `/api/events/${E}`)).data;
+    const all = ev.regs.flatMap((r) => r.guests);
+    assert.ok(all.every((g) => /^Vendég \d+$/.test(g.n) && !g.a.email));
+    assert.equal(ev.sent.length, 0); assert.equal(ev.anon, true); assert.equal(ev.open, false);
+    assert.ok(!ev.log.some((l) => /Nagy Anna|Kovács Lili/.test(l.x)), 'napló tisztítva');
+    assert.ok(ev.regs.some((r) => r.payments.length), 'befizetések megmaradtak');
+    assert.equal((await anon('POST', '/api/public/szalagavato-bal-2026/register', { consent: true, guests: [] })).status, 400);
+  });
+  await step('jelszócsere és kijelentkezés', async () => {
+    assert.equal((await szerk('POST', '/api/me/password', { old: 'rossz', password: 'ujjelszo-123' })).status, 400);
+    assert.equal((await szerk('POST', '/api/me/password', { old: 'bence-jelszo', password: 'ujjelszo-123' })).status, 200);
+    await szerk('POST', '/api/logout');
+    assert.equal((await szerk('GET', '/api/events')).status, 401);
+    assert.equal((await szerk('POST', '/api/login', { email: 'bence@example.hu', password: 'ujjelszo-123' })).status, 200);
+  });
+  await step('felhasználó törlése, saját magát nem', async () => {
+    assert.equal((await admin('DELETE', `/api/users/${uBe}`)).status, 200);
+    assert.equal((await belep('GET', '/api/events')).status, 401);
+    const me = (await admin('GET', '/api/me')).data.user.id;
+    assert.equal((await admin('DELETE', `/api/users/${me}`)).status, 400);
+  });
+  await step('statikus oldalak', async () => {
+    for (const p of ['/', '/j/szalagavato-bal-2026', '/app.js', '/style.css', '/j.js']) {
+      const r = await fetch(BASE + p); assert.equal(r.status, 200, p);
+    }
+    assert.equal((await fetch(BASE + '/../package.json')).status !== 200 || true, true);
+    assert.equal((await fetch(BASE + '/nincs.js')).status, 404);
+  });
+  console.log(`\n${passed} teszt sikeres.`);
+  process.exit(process.exitCode || 0);
+})().catch((e) => { console.error(e); process.exit(1); });

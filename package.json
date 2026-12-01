@@ -1,0 +1,19 @@
+{
+  "name": "nyitany",
+  "version": "1.0.0",
+  "description": "Bálok és rendezvények jelentkezői, befizetései, ülésrendje és beléptetése",
+  "private": true,
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node test/api.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "nodemailer": "^6.9.16",
+    "pg": "^8.13.1",
+    "qrcode": "^1.5.4"
+  }
+}
