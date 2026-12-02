@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const { routes, ensureAdmin, startJobs } = require('./api');
 const { HttpError } = require('./util');
+const VERSION = require('./version');
 
 const PORT = Number(process.env.PORT || 3000);
 const COOKIE = 'nyitany_sid';
@@ -81,6 +82,15 @@ function send(res, status, obj) {
   res.end(body);
 }
 
+// A HTML-oldalakban a {{BUILD}} és {{VERSION}} helyére az aktuális verzió kerül (gyorstár-törlés + verziócímke).
+const htmlCache = new Map();
+function renderHtml(full) {
+  if (!htmlCache.has(full)) {
+    htmlCache.set(full, fs.readFileSync(full, 'utf8').replaceAll('{{BUILD}}', VERSION.build).replaceAll('{{VERSION}}', VERSION.label));
+  }
+  return htmlCache.get(full);
+}
+
 function serveStatic(req, res, urlPath) {
   let file;
   if (urlPath === '/' || urlPath === '/index.html') file = 'index.html';
@@ -95,6 +105,10 @@ function serveStatic(req, res, urlPath) {
       full = path.join(PUBLIC_DIR, 'index.html');
     }
     const ext = path.extname(full);
+    if (ext === '.html') {
+      res.writeHead(200, { 'Content-Type': TYPES[ext], 'Cache-Control': 'no-cache' });
+      return res.end(req.method === 'HEAD' ? undefined : renderHtml(full));
+    }
     res.writeHead(200, { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300' });
     fs.createReadStream(full).pipe(res);
   });
@@ -109,7 +123,7 @@ async function handle(req, res) {
 
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
-  if (p === '/healthz') return send(res, 200, { ok: true });
+  if (p === '/healthz') return send(res, 200, { ok: true, version: VERSION.label, build: VERSION.build });
   if (!p.startsWith('/api/')) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
     return serveStatic(req, res, p);
@@ -164,7 +178,7 @@ async function main() {
   await ensureAdmin();
   const jobs = startJobs();
   const server = http.createServer((req, res) => { handle(req, res).catch((e) => { console.error(e); try { send(res, 500, { error: 'Váratlan hiba.' }); } catch (_) {} }); });
-  server.listen(PORT, () => console.log(`Nyitány fut: http://localhost:${PORT}`));
+  server.listen(PORT, () => console.log(`Nyitány ${VERSION.label} fut: http://localhost:${PORT}`));
   const stop = () => { clearInterval(jobs); server.close(() => db.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);

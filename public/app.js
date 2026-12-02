@@ -17,6 +17,8 @@ const slug = (s) => plain(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const METH = ['Készpénz', 'Átutalás', 'Bankkártya'];
 const STL = { fizetve: 'Fizetve', reszben: 'Részben fizetve', foglalt: 'Foglalva', lemondva: 'Lemondva', hatralek: 'Hátralékos' };
 const LOGO = '<i aria-hidden="true"></i>';
+const VMETA = document.querySelector('meta[name="app-version"]');
+const VER = { label: VMETA ? VMETA.content : '', build: VMETA ? VMETA.dataset.build : '', fresh: null };
 const VARS = ['név', 'esemény', 'dátum', 'helyszín', 'asztal', 'jegyek', 'fizetendő', 'befizetve', 'hátralék', 'kód'];
 const TABS = [['attekintes', 'Áttekintés'], ['jel', 'Jelentkezések'], ['ules', 'Ülésrend'], ['belep', 'Beléptetés'], ['email', 'E-mail'], ['naplo', 'Napló'], ['beall', 'Beállítások']];
 const sv = (d) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -187,8 +189,13 @@ ${S.offline ? '' : `<nav class="railnav" aria-label="Fő menü"><button data-act
 ${e ? `<div class="railev" title="${h(e.name)}"><small>${h(whenTxt(daysTo(e.date)))}</small><b>${h(e.name)}</b></div>
 <nav class="railnav tabs" aria-label="Esemény menü">${T.map((t) => `<button data-act="tab" data-id="${t[0]}" class="${S.tab === t[0] ? 'on' : ''}">${t[1]}${c(t[0])}</button>`).join('')}</nav>` : ''}
 </div>
-<div class="railbot">${themeBtn()}<div class="me" title="${h(S.me.email)}"><span class="av">${h(ini(S.me.name))}</span><span class="mename">${h(S.me.name)}<small>${isAdmin() ? 'Adminisztrátor' : 'Segéd'}</small></span></div><div class="railacts"><button class="ghost sm" data-act="pw">Jelszó</button><button class="ghost sm" data-act="logout">Kilépés</button></div></div>
+<div class="railbot">${themeBtn()}<div class="me" title="${h(S.me.email)}"><span class="av">${h(ini(S.me.name))}</span><span class="mename">${h(S.me.name)}<small>${isAdmin() ? 'Adminisztrátor' : 'Segéd'}</small></span></div><div class="railacts"><button class="ghost sm" data-act="pw">Jelszó</button><button class="ghost sm" data-act="logout">Kilépés</button></div>${verV()}</div>
 </aside>`;
+}
+/** Verziócímke; ha közben új verzió került ki, frissítés gombbá válik. */
+function verV() {
+  if (VER.fresh) return `<button class="ver new" data-act="appreload" title="Most: ${h(VER.label)}, új: ${h(VER.fresh)}">Új verzió: frissítés</button>`;
+  return VER.label ? `<span class="ver" title="Nyitány verzió">${h(VER.label)}</span>` : '';
 }
 function loginV() {
   return `<div class="login"><section class="lside"><span class="logo">${LOGO}Nyitány</span>
@@ -196,7 +203,7 @@ function loginV() {
 <ol><li><b>01</b>Jelentkezés és befizetés</li><li><b>02</b>Ülésrend egy gombbal</li><li><b>03</b>QR-kódos beléptetés, net nélkül is</li></ol></section>
 <div class="lcard"><h2>Belépés</h2><p class="sub" style="margin-top:6px">A fiókodat az esemény adminisztrátora hozza létre.</p>
 <form id="lf"><label><span>E-mail cím</span><input id="le" type="email" autocomplete="username" required></label><label><span>Jelszó</span><input id="lp" type="password" autocomplete="current-password" required></label><button class="btn" type="submit">Belépés</button><p class="err" id="lerr" hidden></p></form>
-<div class="lfoot">${themeBtn()}</div></div></div>`;
+<div class="lfoot">${themeBtn()}${verV()}</div></div></div>`;
 }
 const roleTxt = (e) => (e.lvl === 'admin' ? 'Adminisztrátor' : `Segéd: ${permTxt(e.perms || [])}`);
 function eventsV() {
@@ -1128,6 +1135,7 @@ async function onAct(a, id, b, x) {
       if (OFF()) OFF().clearIfIdle();
       S.me = null; EV = null; S.offline = false; render(); return;
     }
+    case 'appreload': location.reload(); return;
     case 'pw': modal(() => `<h2>Jelszó módosítása</h2><div class="fg" style="margin-top:14px"><label><span>Jelenlegi jelszó</span><input id="po" type="password" autocomplete="current-password"></label><label><span>Új jelszó (legalább 8 karakter)</span><input id="pn" type="password" autocomplete="new-password"></label></div><p class="err" id="perr" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="pwsave">Mentés</button></div>`); return;
     case 'pwsave': try { await api('POST', '/api/me/password', { old: $('#po').value, password: $('#pn').value }); closeM(); toast('Jelszó módosítva'); } catch (err) { formErr('perr', err.message); } return;
     case 'openev': await rLeave(); S.pick.clear(); S.view = 'event'; S.evId = id; S.tab = 'attekintes'; S.q = ''; S.cq = ''; S.sq = ''; S.rf = 'mind'; S.selTable = null; S.sel = null; S.mp = null; S.scan = null; S.camErr = null; S.camOff = false; EV = null; render(); return refresh();
@@ -1461,6 +1469,22 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
     if (reg.active) post(); else navigator.serviceWorker.ready.then(post);
   }).catch(() => {});
 }
+
+// Új verzió figyelése: induláskor, az ablakba visszatérve és 5 percenként megnézi a szerver verzióját.
+async function checkVersion() {
+  if (!VER.build || VER.fresh) return;
+  try {
+    const r = await fetch('/healthz', { cache: 'no-store' });
+    const d = await r.json();
+    if (d.build && d.build !== VER.build) { VER.fresh = d.version || d.build;
+      // csak a címkét cseréli, hogy egy nyitott űrlap vagy a beolvasó kamera ne szakadjon meg
+      for (const el of document.querySelectorAll('.ver')) el.outerHTML = verV();
+      toast('Új verzió érhető el. Frissítsd az oldalt (menü alján).'); }
+  } catch (_) {}
+}
+setInterval(checkVersion, 5 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); });
+checkVersion();
 
 (async () => {
   try {

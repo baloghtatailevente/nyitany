@@ -363,6 +363,16 @@ async function step(name, fn) {
     assert.equal((await fetch(BASE + '/../package.json')).status !== 200 || true, true);
     assert.equal((await fetch(BASE + '/nincs.js')).status, 404);
   });
+  await step('verziócímke: automatikus, a HTML-be és a /healthz-be is bekerül', async () => {
+    const hz = await (await fetch(BASE + '/healthz')).json();
+    assert.match(hz.build, /^[0-9a-f]{7}$/); assert.match(hz.version, /^\d{4}\.\d{2}\.\d{2} · [0-9a-f]{7}$/);
+    for (const p of ['/', '/j/szalagavato-bal-2026']) {
+      const html = await (await fetch(BASE + p)).text();
+      assert.doesNotMatch(html, /\{\{/, p + ': kitöltetlen helyőrző');
+      assert.ok(html.includes('?v=' + hz.build), p + ': gyorstár-törlő');
+    }
+    assert.ok((await (await fetch(BASE + '/')).text()).includes(`content="${hz.version}" data-build="${hz.build}"`));
+  });
   console.log(`\n${passed} teszt sikeres.`);
   process.exit(process.exitCode || 0);
 })().catch((e) => { console.error(e); process.exit(1); });

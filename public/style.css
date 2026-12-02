@@ -81,6 +81,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .mename small{font-size:12px}
 .railacts{display:flex;gap:6px}
 .railacts .ghost{flex:1;padding:0 8px}
+.ver{font-size:11px;color:var(--mut);padding:0 8px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ver.new{background:none;border:0;cursor:pointer;color:var(--red);font-weight:600;text-align:left;min-height:28px}
+.ver.new:hover{text-decoration:underline}
+.lfoot{justify-content:space-between;align-items:center}
 
 /* ---------- ragadós tartalomfejléc ---------- */
 .ctx{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);
@@ -422,6 +426,7 @@ a.ghost,a.btn{text-decoration:none}
   .railtop{order:1;flex:1;padding:12px 0}
   .railbot{order:2;border-top:0;padding:0;display:flex;align-items:center;gap:6px}
   .railbot .me{display:none}
+  .railbot .ver:not(.new){display:none}
   .railbot .tbtn{width:auto;padding:0 6px}
   .railbot .tbtn span{display:none}
   .railmid{order:3;flex-basis:100%;display:flex;gap:14px;align-items:center;overflow-x:auto;overflow-y:hidden;padding:0 0 0;scrollbar-width:none;border-top:1px solid var(--line)}
