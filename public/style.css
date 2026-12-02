@@ -575,7 +575,34 @@ a.ghost,a.btn{text-decoration:none}
   th,td{padding:8px 6px}
   .btn.sm,.ghost.sm{padding:0 8px}
 }
+/* hosszú párbeszédben is mindig látszódjon a mentés gomb */
+@media screen and (min-width:768px){
+  .mp{padding-bottom:0}
+  .mp .mf{position:sticky;bottom:0;z-index:2;background:var(--bg);margin:20px -28px 0;padding:14px 28px 20px}
+}
 @media screen and (max-width:767px){
   .mp{padding-bottom:0}
   .mp .mf{position:sticky;bottom:0;z-index:2;background:var(--bg);margin:16px -12px 0;padding:12px 12px 14px;border-top:1px solid var(--line)}
 }
+
+/* ---------- jegyek darabszámmal (jelentkezési űrlapok) ---------- */
+.tq{margin-top:6px}
+.tqr{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:8px 0}
+.tqr .nm{min-width:0}
+.tqr .nm small{display:block;color:var(--mut);font-size:12px}
+.stp{display:flex;align-items:center;gap:6px;flex:none}
+.stp button{width:40px;padding:0;font-size:18px}
+.stp output{min-width:30px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.tqsum{margin-top:8px;font-size:14px;color:var(--mut)}
+
+/* ---------- segédek hozzáférése (Beállítások) ---------- */
+.staffr{border-bottom:1px solid var(--line);padding-bottom:10px}
+.staffr .ckr{border-bottom:0}
+.staffa .ghost.on{border-color:var(--ink);font-weight:600}
+.perms{display:flex;flex-wrap:wrap;gap:8px 18px;padding:2px 0 4px}
+.perms .ck{font-size:13.5px;min-height:28px}
+@media (max-width:600px){.staffr .staffa{flex-wrap:wrap}}
+
+/* ---------- támogatói jegy (Beállítások) ---------- */
+.supbox{margin-top:16px;padding:12px 14px;border:1px dashed var(--line2)}
+.supbox .sub{margin:6px 0 10px}

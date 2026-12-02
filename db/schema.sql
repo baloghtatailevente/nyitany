@@ -144,3 +144,13 @@ CREATE INDEX IF NOT EXISTS emails_sent_event_idx ON emails_sent (event_id, creat
 ALTER TABLE ticket_types ADD COLUMN IF NOT EXISTS quota integer;
 ALTER TABLE guests ADD COLUMN IF NOT EXISTS checkin_op text;
 CREATE UNIQUE INDEX IF NOT EXISTS guests_checkin_op_uq ON guests (checkin_op) WHERE checkin_op IS NOT NULL;
+
+-- Segédek eseményenkénti hozzáférése: mely területekhez nyúlhatnak (a régi level oszlopból töltjük fel).
+ALTER TABLE event_staff ADD COLUMN IF NOT EXISTS perms text[];
+UPDATE event_staff SET perms = CASE WHEN level = 'belep' THEN ARRAY['belep'] ELSE ARRAY['attekintes','jel','fiz','ules','belep','email','naplo'] END WHERE perms IS NULL;
+
+-- Támogatói jegy: eseményenként ki-be kapcsolható, csak a fizetendőt növeli, létszámba nem számít.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS support_on boolean NOT NULL DEFAULT false;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS support_name text NOT NULL DEFAULT 'Támogatói jegy';
+ALTER TABLE events ADD COLUMN IF NOT EXISTS support_price integer NOT NULL DEFAULT 5000 CHECK (support_price >= 0);
+ALTER TABLE registrations ADD COLUMN IF NOT EXISTS support_qty integer NOT NULL DEFAULT 0 CHECK (support_qty BETWEEN 0 AND 100);

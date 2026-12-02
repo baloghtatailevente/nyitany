@@ -74,7 +74,8 @@ async function step(name, fn) {
     assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { level: 'belep' })).status, 200);
     await szerk('POST', '/api/login', { email: 'bence@example.hu', password: 'bence-jelszo' });
     await belep('POST', '/api/login', { email: 'reka@example.hu', password: 'reka-jelszo1' });
-    const list = (await szerk('GET', '/api/events')).data; assert.equal(list.length, 1); assert.equal(list[0].lvl, 'szerk');
+    const list = (await szerk('GET', '/api/events')).data; assert.equal(list.length, 1); assert.equal(list[0].lvl, 'staff'); assert.equal(list[0].perms.length, 7);
+    assert.deepEqual((await belep('GET', '/api/events')).data[0].perms, ['belep']);
   });
   await step('jogosultságok: szerkesztő nem állít be, beléptető nem rögzít', async () => {
     assert.equal((await szerk('PATCH', `/api/events/${E}`, { name: 'X' })).status, 403);
@@ -156,6 +157,35 @@ async function step(name, fn) {
     assert.equal(r.data.remaining, tts[1].price);
     assert.equal((await belep('POST', `/api/guests/${lili.id}/checkin`, { in: false })).status, 200);
   });
+  await step('segédenkénti hozzáférés: csak a bepipált területekhez', async () => {
+    // csak beléptető: nem látja a vendégek adatait, a leveleket és a naplót
+    let b = (await belep('GET', `/api/events/${E}`)).data;
+    assert.ok(b.regs.flatMap((r) => r.guests).every((g) => Object.keys(g.a).length === 0), 'nincs személyes adat');
+    assert.equal(b.sent.length, 0); assert.equal(b.log.length, 0); assert.equal(b.staff.length, 0);
+    assert.equal((await belep('POST', `/api/registrations/${regA}/payments`, { amount: 100, method: 'Készpénz' })).status, 403);
+    // befizetés hozzáadása: rögzíthet befizetést, de jelentkezést nem módosíthat és nem ültethet
+    assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { perms: ['belep', 'fiz'] })).status, 200);
+    assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { perms: ['belep', 'mindent'] })).status, 400);
+    const st = (await admin('GET', `/api/events/${E}`)).data.staff.find((x) => x.u === uBe); assert.deepEqual(st.p, ['fiz', 'belep']);
+    b = (await belep('GET', `/api/events/${E}`)).data;
+    assert.ok(b.regs.find((r) => r.id === regA).guests[0].a.email, 'befizetéshez látja a foglaló adatait');
+    const pay = await belep('POST', `/api/registrations/${regA}/payments`, { amount: 100, method: 'Készpénz' });
+    assert.equal(pay.status, 200);
+    const pid = (await admin('GET', `/api/events/${E}`)).data.regs.find((r) => r.id === regA).payments.at(-1).id;
+    assert.equal((await belep('DELETE', `/api/payments/${pid}`)).status, 200);
+    assert.equal((await belep('POST', `/api/registrations/${regA}/cancel`)).status, 403);
+    assert.equal((await belep('POST', `/api/events/${E}/autoseat`)).status, 403);
+    assert.equal((await belep('POST', `/api/events/${E}/send-pre`)).status, 403);
+    // beléptetés nélkül nem léptethet be
+    assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { perms: ['naplo'] })).status, 200);
+    assert.equal((await belep('POST', `/api/events/${E}/checkin`, { code: 'NY-XXXXX-1' })).status, 403);
+    assert.ok((await belep('GET', `/api/events/${E}`)).data.log.length > 0, 'a naplót látja');
+    // üres lista: lekerül az eseményről
+    assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { perms: [] })).status, 200);
+    assert.equal((await belep('GET', `/api/events/${E}`)).status, 403);
+    assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { level: 'belep' })).status, 200);
+    assert.ok((await admin('GET', `/api/events/${E}`)).data.log.some((l) => /Kiss Réka hozzáférése módosítva: befizetések, beléptetés/.test(l.x)));
+  });
   await step('jelentkezés szerkesztése: vendég hozzáadása és törlése', async () => {
     const reg = ev.regs.find((x) => x.id === regA);
     const base = reg.guests.map((g) => G(g.n, g.t, g.a));
@@ -212,6 +242,51 @@ async function step(name, fn) {
     const c = (await admin('GET', `/api/events/${copyId}`)).data;
     assert.equal(c.regs.length, 0); assert.equal(c.tts.length, ev.tts.length); assert.equal(c.tables.length, ev.tables.length);
     assert.equal(c.staff.length, 2); assert.equal(c.mails.pre.subject, 'Holnap: {esemény}');
+  });
+  await step('csoportos foglalás egy név alatt: a kísérők neve automatikus, minden belépő a foglalóhoz megy', async () => {
+    const c = (await admin('GET', `/api/events/${copyId}`)).data, ct = c.tts;
+    const r = await admin('POST', `/api/events/${copyId}/registrations`, { consent: true, guests: [
+      G('Varga Ede', ct[0].id, { email: 'ede@example.hu', tel: '1', menu: 'Hagyományos' }), G('', ct[0].id, {}), G('', ct[2].id, {})] });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); await mail.idle();
+    const m = mail.__sent.at(-1); assert.equal(m.to.address, 'ede@example.hu');
+    assert.equal(m.attachments.length, 3); assert.match(m.text, /összesen 3 fő/); assert.match(m.text, new RegExp(`Belépőkódok: ${r.data.code}-1, ${r.data.code}-2, ${r.data.code}-3`));
+    const reg = (await admin('GET', `/api/events/${copyId}`)).data.regs.find((x) => x.id === r.data.id);
+    assert.deepEqual(reg.guests.map((g) => g.n), ['Varga Ede', 'Varga Ede +1', 'Varga Ede +2']);
+    assert.deepEqual(reg.guests[1].a, {});
+  });
+  await step('támogatói jegy: a pénztárba számít, a létszámba nem', async () => {
+    let c = (await admin('GET', `/api/events/${copyId}`)).data;
+    const ct = c.tts, G1 = () => [G('Szabó Zita', ct[1].id, { email: 'zita@example.hu', tel: '1', menu: 'Hagyományos' })];
+    assert.equal(c.support.on, false);
+    let r = await admin('POST', `/api/events/${copyId}/registrations`, { consent: true, guests: G1(), supportQty: 1 });
+    assert.equal(r.status, 400, 'kikapcsolva nem választható');
+    assert.equal((await admin('PATCH', `/api/events/${copyId}`, { supportOn: true, supportPrice: 3000 })).status, 200);
+    const pub0 = (await anon('GET', `/api/public/${c.slug}`)).data;
+    assert.deepEqual(pub0.support, { name: 'Támogatói jegy', price: 3000 });
+    r = await anon('POST', `/api/public/${c.slug}/register`, { consent: true, guests: G1(), supportQty: 2 });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); await mail.idle();
+    const m = mail.__sent.at(-1); assert.equal(m.to.address, 'zita@example.hu');
+    assert.match(m.text, /2 db Támogatói jegy/); assert.equal(m.attachments.length, 1, 'támogatói jegyhez nem jár belépő');
+    const pub1 = (await anon('GET', `/api/public/${c.slug}`)).data;
+    assert.equal(pub0.left - pub1.left, 1, 'csak a vendég foglal helyet');
+    c = (await admin('GET', `/api/events/${copyId}`)).data;
+    const reg = c.regs.find((x) => x.guests[0].n === 'Szabó Zita');
+    assert.equal(reg.sup, 2); assert.equal(reg.guests.length, 1);
+    // a teljes befizetéshez a támogatói jegy ára is kell
+    const price = ct[1].price;
+    assert.equal((await admin('POST', `/api/registrations/${reg.id}/payments`, { amount: price, method: 'Készpénz' })).data.email, null, 'még nincs kifizetve');
+    assert.equal((await admin('POST', `/api/registrations/${reg.id}/payments`, { amount: 6000, method: 'Készpénz' })).data.email, 'zita@example.hu');
+    const list = (await admin('GET', '/api/events')).data.find((x) => x.id === copyId);
+    assert.ok(list.total >= price + 6000, 'az eseménylista összesítője is számolja');
+    // kikapcsolás után a meglévő megmarad és csökkenthető, de nem növelhető
+    assert.equal((await admin('PATCH', `/api/events/${copyId}`, { supportOn: false })).status, 200);
+    const base = reg.guests.map((g) => G(g.n, g.t, g.a));
+    assert.equal((await admin('PUT', `/api/registrations/${reg.id}`, { guests: base, supportQty: 3 })).status, 400);
+    assert.equal((await admin('PUT', `/api/registrations/${reg.id}`, { guests: base })).status, 200);
+    assert.equal((await admin('GET', `/api/events/${copyId}`)).data.regs.find((x) => x.id === reg.id).sup, 2, 'megmaradt');
+    assert.equal((await admin('PUT', `/api/registrations/${reg.id}`, { guests: base, supportQty: 1 })).status, 200);
+    assert.equal((await anon('GET', `/api/public/${c.slug}`)).data.support, null);
+    assert.equal((await anon('POST', `/api/public/${c.slug}/register`, { consent: true, guests: G1(), supportQty: 1 })).status, 400);
   });
   await step('eseménylista összesítői', async () => {
     const l = (await admin('GET', '/api/events')).data; const e = l.find((x) => x.id === E);

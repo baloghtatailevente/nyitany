@@ -52,11 +52,8 @@ const SHOTS = process.env.SHOTS || '/tmp/shots-f';
     await page.fill('#d0email', email);
     await page.fill('#d0tel', '+36301112233');
     await page.selectOption('#d0menu', 'Hagyományos');
-    for (let i = 1; i < n; i++) {
-      await page.click('[data-act=dg-add]');
-      await page.fill(`#d${i}n`, `${name} ${i + 1}`);
-      await page.selectOption(`#d${i}menu`, 'Hagyományos');
-    }
+    // egy név alá kerül mindenki: csak a létszámot kell növelni
+    for (let i = 1; i < n; i++) await page.click('.tqr >> nth=0 >> [data-act=dq][data-s="1"]');
     await page.click('[data-act=dg-save]');
   };
   await addReg('Tóth Anna', 'anna@example.hu', 2);
@@ -69,10 +66,10 @@ const SHOTS = process.env.SHOTS || '/tmp/shots-f';
   await page.fill('#d0email', 'bela@example.hu');
   await page.fill('#d0tel', '+36301112234');
   await page.selectOption('#d0menu', 'Hagyományos');
-  const soldOut = await page.locator('#d0t option').first().getAttribute('disabled');
-  await page.click('[data-act=dg-save]');
-  await page.waitForSelector('.err:has-text("elfogyott")');
-  ok('a keret felett a szerver elutasít' + (soldOut === null ? '' : ' (a legördülőben is tiltva)'));
+  assert.equal(await page.locator('.tqr >> nth=0 >> output').textContent(), '0', 'az elfogyott jegy nincs előre kiválasztva');
+  assert.equal(await page.locator('.tqr >> nth=0 >> [data-act=dq][data-s="1"]').isDisabled(), true, 'az elfogyott jegy nem növelhető');
+  assert.match(await page.locator('.tqr >> nth=0').textContent(), /elfogyott/);
+  ok('a keret felett nem választható');
   await page.click('[data-act=x]');
 
   // a keret feloldása után mehet

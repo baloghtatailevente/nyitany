@@ -31,16 +31,20 @@ function vars(ctx, guest) {
   const { event, guests, tts, tables, paid } = ctx;
   const tName = (id) => (tts.find((t) => t.id === id) || {}).name || '';
   const price = (id) => (tts.find((t) => t.id === id) || {}).price || 0;
-  const total = guests.reduce((s, g) => s + price(g.ticket_type_id), 0);
+  const sup = Number(ctx.reg.support_qty) || 0;
+  const total = guests.reduce((s, g) => s + price(g.ticket_type_id), 0) + sup * Number(event.support_price);
   const isBooker = guests[0] && guests[0].id === guest.id;
-  const table = tables.find((t) => t.id === guest.table_id);
+  const tableName = (g) => (tables.find((t) => t.id === g.table_id) || {}).name;
+  const tableNames = [...new Set((isBooker ? guests : [guest]).map(tableName).filter(Boolean))];
+  const counts = [];
+  for (const g of guests) { const n = tName(g.ticket_type_id), c = counts.find((x) => x.n === n); if (c) c.c++; else counts.push({ n, c: 1 }); }
   return {
     'név': guest.name,
     'esemény': event.name,
     'dátum': huDate(event.event_date) + (event.event_time ? ', ' + event.event_time : ''),
     'helyszín': event.venue,
-    'asztal': table ? table.name : 'az ülésrend még készül',
-    'jegyek': isBooker ? guests.map((g) => `${g.name} (${tName(g.ticket_type_id)})`).join(', ') : tName(guest.ticket_type_id),
+    'asztal': tableNames.length ? tableNames.join(', ') : 'az ülésrend még készül',
+    'jegyek': isBooker ? counts.map((x) => `${x.c} db ${x.n}`).join(', ') + (guests.length > 1 ? ` (összesen ${guests.length} fő)` : '') + (sup ? `, valamint ${sup} db ${event.support_name}` : '') : tName(guest.ticket_type_id),
     'fizetendő': ft(total),
     'befizetve': ft(paid),
     'hátralék': ft(Math.max(0, total - paid)),
@@ -59,27 +63,38 @@ async function loadCtx(regId) {
   return { event, reg, guests, tts, tables, paid: Number(p.s) };
 }
 
-async function deliver(row, guest, subject, text, eventName) {
+/** A levélben küldött belépők: a foglaló a társaság összes belépőjét megkapja, más csak a sajátját. */
+const passesFor = (ctx, g) => (ctx.guests[0] && ctx.guests[0].id === g.id ? ctx.guests : [g]);
+
+async function deliver(row, guest, passes, subject, text, eventName) {
   if (!transport) {
     await db.run(`UPDATE emails_sent SET status='failed', error=$2 WHERE id=$1`, [row.id, 'Nincs beállítva SMTP szerver (SMTP_HOST)']);
     return false;
   }
   try {
-    const png = await QRCode.toBuffer(guest.code, { width: 360, margin: 1 });
+    const many = passes.length > 1;
+    const attachments = [];
+    let boxes = '';
+    for (const [i, p] of passes.entries()) {
+      const cid = i ? `qr${i}@nyitany` : 'qr@nyitany';
+      attachments.push({ filename: `belepo-${p.code}.png`, content: await QRCode.toBuffer(p.code, { width: 360, margin: 1 }), cid });
+      boxes += `<div style="margin-top:${i ? 12 : 20}px;padding:14px;border:1px dashed #d9c3cb;border-radius:12px;text-align:center">
+${many ? `<div style="margin-bottom:8px;font-weight:bold">${i + 1}. belépő</div>` : ''}<img src="cid:${cid}" width="180" height="180" alt="QR-kód: ${esc(p.code)}" style="display:block;margin:0 auto">
+<div style="margin-top:8px;font:bold 16px monospace">${esc(p.code)}</div></div>`;
+    }
+    const note = many ? `<p style="margin:20px 0 0;font-weight:bold">${passes.length} belépő: mindenki egy kóddal lép be. Továbbküldheted őket a társaságodnak, vagy a bejáratnál egyszerre is felmutathatod.</p>` : '';
     const html = `<!doctype html><html><body style="margin:0;background:#f6eef1;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;color:#1d1318">
 <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden">
 <div style="background:#7a1f3d;color:#ffffff;padding:18px 24px;font:bold 22px Georgia,serif">${esc(eventName)}</div>
 <div style="padding:22px 24px;font-size:15px;line-height:1.6">${esc(text).replace(/\n/g, '<br>')}
-<div style="margin-top:20px;padding:14px;border:1px dashed #d9c3cb;border-radius:12px;text-align:center">
-<img src="cid:qr@nyitany" width="180" height="180" alt="QR-kód: ${esc(guest.code)}" style="display:block;margin:0 auto">
-<div style="margin-top:8px;font:bold 16px monospace">${esc(guest.code)}</div></div></div></div></body></html>`;
+${note}${boxes}</div></div></body></html>`;
     await transport.sendMail({
       from: MAIL_FROM,
       to: { name: guest.name, address: row.to_email },
       subject,
-      text: `${text}\n\nBelépőkód: ${guest.code}`,
+      text: `${text}\n\n${many ? 'Belépőkódok: ' : 'Belépőkód: '}${passes.map((p) => p.code).join(', ')}`,
       html,
-      attachments: [{ filename: `belepo-${guest.code}.png`, content: png, cid: 'qr@nyitany' }],
+      attachments,
     });
     await db.run(`UPDATE emails_sent SET status='sent', error=NULL WHERE id=$1`, [row.id]);
     return true;
@@ -111,7 +126,7 @@ async function sendTemplate(regId, template, sentBy, guestIds = null) {
        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, to_email`,
       [ctx.event.id, g.id, g.answers.email, g.name, subject, template, sentBy]
     );
-    jobs.push(() => deliver(row, g, subject, text, ctx.event.name));
+    jobs.push(() => deliver(row, g, passesFor(ctx, g), subject, text, ctx.event.name));
   }
   queue(jobs);
   return targets.length;

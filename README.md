@@ -5,16 +5,18 @@ Bálok és rendezvények jelentkezői, befizetései, ülésrendje és beléptet�
 - **Jelentkezések és befizetések**: foglalás, részletfizetés, „Befizette” gomb, lemondás és visszaállítás.
 - **Egyedi űrlap** eseményenként: te döntöd el, mit kérsz be (menü, allergia, osztály stb.).
 - **Nyilvános jelentkezési oldal**: a vendégek maguk jelentkeznek egy linken, és azonnal visszaigazolást kapnak.
+- **Foglalás egy név alatt**: a foglaló csak a saját adatait adja meg, és jegytípusonként azt, hány főre foglal. A kísérők automatikusan nevet kapnak („Kovács Anna +1”), de mindenki saját helyet és belépőt kap az ülésrendben és a beléptetésnél.
 - **Ülésrend** két nézetben (grafikus és lista), ugyanazokkal az adatokkal. Csoportot is egyben ültethetsz.
-- **QR-kódos belépő**: minden vendég saját kódot kap e-mailben. A bejáratnál a Beléptetés fülre lépve magától elindul az élő kamerakép, és a QR-kódot a keretbe tartva azonnal beléptet; fotóval vagy kézi beírással is megy.
+- **QR-kódos belépő**: minden vendégnek saját kódja van; a foglaló e-mailben megkapja a társaság összes belépőjét. A bejáratnál a Beléptetés fülre lépve magától elindul az élő kamerakép, és a QR-kódot a keretbe tartva azonnal beléptet; fotóval vagy kézi beírással is megy.
 - **Beléptetés hálózat nélkül is**: a vendéglista a telefonra kerül, és ha elmegy a net, a beléptetés ugyanúgy megy tovább; a kapcsolat visszatértekor magától szinkronizál.
+- **Támogatói jegy**: eseményenként egy pipával bekapcsolható, saját névvel és árral. Csak a fizetendő összeget növeli: nem jár vele hely, belépő, és nem számít a létszámba.
 - **Jegytípusonkénti keret**: beállíthatod, hány darab adható el egy-egy jegyből (például 20 diákjegy).
 - **Tömeges műveletek**: a jelentkezéseket kijelölve egyszerre mondhatod le, állíthatod vissza, vagy küldheted ki nekik a bál előtti levelet.
 - **Automatikus ülésrend**: egy gombbal leülteti azokat, akiknek még nincs helyük, a foglalásokat lehetőleg egy asztalnál tartva.
 - **Nyomtatható ülésrend**: asztalonkénti névsor pipálható oszloppal, és kitehető asztalkártyák.
 - **E-mail**: automatikus visszaigazolás, és bál előtti levél mindenkinek a saját nevével, asztalával és QR-kódjával.
 - **Excel export** mindenről, az ülésrend külön is exportálható.
-- **Szerepkörök**: adminisztrátor, valamint eseményenként szerkesztő vagy beléptető segéd.
+- **Szerepkörök**: adminisztrátor, valamint segédek, akiknek eseményenként bepipálhatod, mihez férnek hozzá (jelentkezések, befizetések, ülésrend, beléptetés, e-mail, napló).
 - **Napló**: ki, mikor, mit csinált.
 - **Adatvédelem**: hozzájárulás a jelentkezésnél, és automatikus anonimizálás a bál után.
 - **Telefonon is használható**: a teljes felület működik telefonon és tableten, a listák kártyákká rendeződnek, a menü felső szalaggá alakul.
@@ -72,15 +74,25 @@ A bál napján a bejáratnál gyakran rossz a wifi, ezért a beléptetés háló
 - A felület offline újratöltéséhez **HTTPS vagy localhost** kell (ez a böngésző feltétele). HTTP-n a beléptetés addig működik offline, amíg a lapot nyitva hagyod.
 - **Több telefon esetén** figyelj arra, hogy offline nem látják egymást: ha ugyanazt a vendéget két készülék is beolvassa, a szinkronizáláskor derül ki, és a rendszer jelzi. A bejáratnál érdemes elosztani, ki melyik sort viszi.
 
-## Szerepkörök
+## Szerepkörök és hozzáférés
 
-| Szerepkör | Mit tud |
+Az **adminisztrátor** mindent lát és csinál: eseményt hoz létre, másol és töröl, beállít, felhasználókat kezel, anonimizál.
+
+A **segéd** csak azokon az eseményeken dolgozik, amelyekhez hozzárendelted, és ott is csak ahhoz fér hozzá, amit bepipáltál neki. Ezt eseményenként külön állíthatod: ugyanaz az ember az egyik bálon mindenhez hozzáférhet, a másikon csak beléptethet.
+
+| Terület | Mit enged |
 |---|---|
-| Adminisztrátor | Mindent: esemény létrehozása, másolása és törlése, beállítások, felhasználók, anonimizálás |
-| Segéd, szerkesztő (eseményenként) | Jelentkezés, befizetés, ülésrend, beléptetés, bál előtti levél kiküldése |
-| Segéd, beléptető (eseményenként) | Csak a Beléptetés lap |
+| Áttekintés | számok, teendők, legutóbbi történések |
+| Jelentkezések | jelentkezés rögzítése, módosítása, lemondása, visszaigazolás újraküldése, Excel export |
+| Befizetések | befizetés rögzítése és törlése (a Jelentkezések lapon) |
+| Ülésrend | asztalok és ültetés |
+| Beléptetés | QR-kód beolvasása a bejáratnál |
+| E-mail | bál előtti levél kiküldése, elküldött levelek |
+| Napló | ki, mikor, mit csinált |
 
-Segédet a *Felhasználók* oldalon veszel fel, és az esemény *Beállítások* lapján rendeled hozzá. A kezdő jelszót te adod meg, belépés után a *Jelszó* gombbal megváltoztathatja.
+Segédet a *Felhasználók* oldalon veszel fel. Az esemény *Beállítások* lapján rendeled hozzá, és ott pipálod be, mihez férhet hozzá. A *Mindenhez* és a *Csak beléptetés* gomb egy kattintással beállítja a két leggyakoribb esetet. Amihez a segédnek nincs hozzáférése, azt a lapot nem is látja. A szerver sem engedi a műveletet, és az oda tartozó adatokat (például a vendégek e-mail címét) sem küldi le neki. A *Beállítások* lap mindig csak az adminisztrátoré.
+
+A kezdő jelszót te adod meg, belépés után a *Jelszó* gombbal megváltoztathatja.
 
 ## Mentés és visszaállítás
 
