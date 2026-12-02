@@ -1,10 +1,18 @@
 # Nyitány: alkalmazás + PostgreSQL + Mailpit (tesztlevelezés).
 # Indítás: docker compose up -d --build    (előtte másold a .env.example fájlt .env néven, és töltsd ki)
 
+# A konténernaplók legfeljebb 3 × 10 MB-ot foglalnak szolgáltatásonként.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_DB: nyitany
       POSTGRES_USER: nyitany
@@ -20,6 +28,7 @@ services:
   app:
     build: .
     restart: unless-stopped
+    logging: *logging
     depends_on:
       db:
         condition: service_healthy
@@ -47,6 +56,7 @@ services:
   mailpit:
     image: axllent/mailpit:latest
     restart: unless-stopped
+    logging: *logging
     ports:
       - "127.0.0.1:8025:8025"
 
@@ -56,6 +66,7 @@ services:
     image: caddy:2-alpine
     profiles: ["https"]
     restart: unless-stopped
+    logging: *logging
     depends_on: [app]
     command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to app:3000
     ports:
