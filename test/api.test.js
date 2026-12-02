@@ -108,7 +108,7 @@ async function step(name, fn) {
     await mail.idle();
     const m = mail.__sent.at(-1); assert.equal(m.to.address, 'anna@example.hu'); assert.match(m.subject, /Szalagavató/); assert.match(m.text, /22\s400\sFt/);
     assert.equal(m.attachments[0].cid, 'qr@nyitany');
-    assert.equal(m.from.address, 'nyitany@example.hu'); assert.match(m.from.name, /Szalagavató/, 'eseményes levél feladója az esemény neve');
+    assert.equal(m.from.address, 'nyitany@example.hu'); assert.match(m.from.name, /^[^|]*Szalagavató[^|]* \| Nyitány$/, 'eseményes levél feladója: Esemény neve | Nyitány');
     ev = (await szerk('GET', `/api/events/${E}`)).data;
     const reg = ev.regs.find((x) => x.id === regA);
     assert.equal(reg.guests.length, 2); assert.equal(reg.guests[1].code, r.data.code + '-2');

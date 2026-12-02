@@ -7,10 +7,14 @@ const { ft, huDate } = require('./util');
 const SMTP_HOST = process.env.SMTP_HOST || '';
 const SMTP_PORT = Number(process.env.SMTP_PORT || 587);
 const MAIL_FROM = process.env.MAIL_FROM || 'nyitany@localhost';
-// A MAIL_FROM-ból csak a címet használjuk; a feladó neve eseményes levélnél az esemény neve, rendszerlevélnél „Nyitány”.
+// A MAIL_FROM-ból csak a címet használjuk; a feladó neve eseményes levélnél „Esemény neve | Nyitány”
+// (elöl az esemény, hogy a postafiók levágásakor is látszódjon), rendszerlevélnél „Nyitány”.
 const FROM_ADDRESS = (MAIL_FROM.match(/<([^>]+)>/) || [, MAIL_FROM])[1].trim();
 const SYSTEM_NAME = 'Nyitány';
-const sender = (name) => ({ name: String(name || '').replace(/[\r\n]+/g, ' ').trim() || SYSTEM_NAME, address: FROM_ADDRESS });
+const sender = (eventName) => {
+  const ev = String(eventName || '').replace(/[\r\n]+/g, ' ').trim();
+  return { name: ev ? `${ev} | ${SYSTEM_NAME}` : SYSTEM_NAME, address: FROM_ADDRESS };
+};
 
 let transport = null;
 const testSent = [];
@@ -170,7 +174,7 @@ Ha nem számítottál erre a levélre, nyugodtan hagyd figyelmen kívül.`;
 <p style="margin:24px 0 0;text-align:center"><a href="${esc(loginUrl)}" style="display:inline-block;background:#7a1f3d;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:bold">Belépés</a></p>
 </div></div></body></html>`;
   queue([async () => {
-    try { await transport.sendMail({ from: sender(SYSTEM_NAME), to: { name, address: email }, subject, text, html }); }
+    try { await transport.sendMail({ from: sender(), to: { name, address: email }, subject, text, html }); }
     catch (err) { console.error('Üdvözlő e-mail hiba:', err.message); }
   }]);
   return true;
