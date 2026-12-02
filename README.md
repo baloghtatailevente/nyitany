@@ -12,6 +12,7 @@ Bálok és rendezvények jelentkezői, befizetései, ülésrendje és beléptet�
 - **Támogatói jegy**: eseményenként egy pipával bekapcsolható, saját névvel és árral. Csak a fizetendő összeget növeli: nem jár vele hely, belépő, és nem számít a létszámba.
 - **Jegytípusonkénti keret**: beállíthatod, hány darab adható el egy-egy jegyből (például 20 diákjegy).
 - **Tömeges műveletek**: a jelentkezéseket kijelölve egyszerre mondhatod le, állíthatod vissza, vagy küldheted ki nekik a bál előtti levelet.
+- **Rajzolható terem**: az ülésrend grafikus nézetében a *Terem szerkesztése* gombbal téglalapot, ellipszist, vonalat, nyilat, szabadkézi vonalat és feliratot rajzolhatsz (színpad, bár, ruhatár, útvonalak). Az elemek mozgathatók, átméretezhetők, forgathatók és színezhetők; van visszavonás, rácshoz igazítás, és minden magától mentődik.
 - **Automatikus ülésrend**: egy gombbal leülteti azokat, akiknek még nincs helyük, a foglalásokat lehetőleg egy asztalnál tartva.
 - **Nyomtatható ülésrend**: asztalonkénti névsor pipálható oszloppal, és kitehető asztalkártyák.
 - **E-mail**: automatikus visszaigazolás, és bál előtti levél mindenkinek a saját nevével, asztalával és QR-kódjával.

@@ -264,10 +264,6 @@ tbody tr:last-child td{border-bottom:0}
 .hint{font-size:13px;color:var(--mut);margin:0 0 12px}
 .roomwrap{overflow:auto;border:1px solid var(--line)}
 .room{position:relative;min-width:780px;aspect-ratio:16/10;background:var(--room);user-select:none;background-image:linear-gradient(var(--fl1) 1px,transparent 1px),linear-gradient(90deg,var(--fl1) 1px,transparent 1px);background-size:5% 8%}
-.stage{position:absolute;left:33%;top:3%;width:34%;height:8%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-weight:600;font-size:11px;letter-spacing:.1em;text-transform:uppercase}
-.floor{position:absolute;left:36%;top:40%;width:28%;height:28%;border:1px dashed var(--line2);display:grid;place-items:center;color:var(--mut);font-size:11px;letter-spacing:.1em;text-transform:uppercase;background:var(--bg)}
-.door{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:96px;height:4px;background:var(--ink)}
-.doorl{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:10.5px;color:var(--mut);letter-spacing:.1em;text-transform:uppercase}
 .tb{position:absolute;transform:translate(-50%,-50%);touch-action:none;cursor:grab}
 .tb:active{cursor:grabbing}
 .core{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--bg);border:1px solid var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;transition:background .12s,border-color .12s}
@@ -606,3 +602,42 @@ a.ghost,a.btn{text-decoration:none}
 /* ---------- támogatói jegy (Beállítások) ---------- */
 .supbox{margin-top:16px;padding:12px 14px;border:1px dashed var(--line2)}
 .supbox .sub{margin:6px 0 10px}
+
+/* ---------- terem alaprajza (rajzolható alakzatok) ---------- */
+:root{
+  --pc-ink:var(--ink);--pc-gray:var(--mut);--pc-red:var(--red);
+  --pc-blue:light-dark(#2457c5,#7ea6ff);--pc-green:light-dark(#1d7a4c,#5fd39a);--pc-gold:light-dark(#a46a00,#f0b84a);--pc-purple:light-dark(#6b3fa0,#b892ff);
+  --pf-bg:var(--bg);--pf-ink:var(--ink);--pf-gray:light-dark(#ececec,#2a2a2d);--pf-red:var(--blush);
+  --pf-blue:light-dark(#e6eeff,#17213a);--pf-green:light-dark(#e2f4ea,#132a1f);--pf-gold:light-dark(#fbf0d6,#2e2411);--pf-purple:light-dark(#efe7fa,#241a33);
+}
+.rsvg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.rsvg .rl{text-anchor:middle;dominant-baseline:central;font-weight:600;letter-spacing:.06em;user-select:none}
+.rsvg .rt{letter-spacing:.02em}
+.room.editing .rsvg{pointer-events:auto;touch-action:none}
+.room.editing .tb{opacity:.4;pointer-events:none}
+.room.editing:not(.tool-sel) .rsvg{cursor:crosshair}
+.rhit{stroke:transparent;stroke-width:26;fill:none;pointer-events:stroke}
+.rsel{pointer-events:auto}
+.rbox{fill:none;stroke:var(--red);stroke-width:1.5;stroke-dasharray:6 4;vector-effect:non-scaling-stroke;pointer-events:none}
+.rhd{fill:var(--bg);stroke:var(--red);stroke-width:2;vector-effect:non-scaling-stroke}
+.hintrow{display:flex;align-items:flex-start;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+.hintrow .hint{flex:1 1 260px}
+.hintrow .ghost{flex:none;margin-bottom:10px}
+.hintrow .hint{margin:0 0 10px}
+.rtools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px}
+.rtool .ic{width:16px;height:16px}
+.rtool.on{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.rsep{width:1px;align-self:stretch;background:var(--line);margin:0 4px}
+.rsnap{margin-left:6px;font-size:13px}
+.rstat{margin-left:auto;font-size:12.5px}
+.rpanel{margin-top:14px}
+.rpanel .lbl{display:block;font-size:12.5px;color:var(--mut);margin-bottom:6px}
+.rrow{margin-top:12px}
+.sw{display:flex;flex-wrap:wrap;gap:6px}
+.swb{width:32px;height:32px;padding:0;border:1px solid var(--line2);background:var(--bg);display:grid;place-items:center;cursor:pointer}
+.swb i{width:20px;height:20px;display:block;border:1px solid var(--line2)}
+.swb i.nofill{background:linear-gradient(135deg,transparent 45%,var(--red) 45%,var(--red) 55%,transparent 55%)}
+.swb.on{border:2px solid var(--ink)}
+@media (max-width:600px){.rtool span{display:none}.rstat{width:100%;margin-left:0}}
+/* telefonon szerkesztéskor az egész terem férjen el: az ujjal húzás itt rajzol, nem görget */
+@media (max-width:767px){.room.editing{min-width:0}}

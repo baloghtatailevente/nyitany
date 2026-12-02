@@ -244,6 +244,33 @@ async function step(name, fn) {
     ev = (await szerk('GET', `/api/events/${E}`)).data;
     const s = ev.sent.find((m) => m.to === 'fail@example.hu'); assert.equal(s.status, 'failed'); assert.match(s.error, /elutasította/);
   });
+  await step('terem alaprajza: mentés, ütközés, ellenőrzés', async () => {
+    let e = (await admin('GET', `/api/events/${E}`)).data;
+    assert.deepEqual(e.room, { items: null, ver: 0 });
+    const items = [
+      { id: 'stage', t: 'rect', x: 500, y: 30, w: 600, h: 90, rot: 0, stroke: 'ink', fill: 'ink', lw: 2, label: 'Színpad', size: 22 },
+      { id: 'bar', t: 'ellipse', x: 1300, y: 700, w: 200, h: 120, rot: 15, stroke: 'gold', fill: 'gold', lw: 3, dash: true, label: 'Bár', size: 20, extra: 'x' },
+      { id: 'path', t: 'line', x1: 0, y1: 500, x2: 400, y2: 500, stroke: 'blue', lw: 4, a: 1 },
+      { id: 'note', t: 'text', x: 800, y: 950, label: 'Bejárat', size: 24, stroke: 'gray', bold: true },
+      { id: 'pen1', t: 'pen', pts: [[10, 10], [20, 30], [40, 35]], stroke: 'red', lw: 3 },
+    ];
+    let r = await szerk('PUT', `/api/events/${E}/room`, { items, ver: 0 });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.ver, 1);
+    assert.equal(r.data.items[1].extra, undefined, 'ismeretlen mező kimarad');
+    // ugyanazzal a régi verzióval már ütközik
+    r = await szerk('PUT', `/api/events/${E}/room`, { items: [], ver: 0 });
+    assert.equal(r.status, 409);
+    assert.equal((await szerk('PUT', `/api/events/${E}/room`, { items: [{ t: 'kor' }], ver: 1 })).status, 400);
+    assert.equal((await szerk('PUT', `/api/events/${E}/room`, { items: [{ t: 'rect', x: 1, y: 1, w: 10, h: 10, label: 'x'.repeat(81) }], ver: 1 })).status, 400);
+    assert.equal((await belep('PUT', `/api/events/${E}/room`, { items: [], ver: 1 })).status, 403, 'ülésrend nélkül nem szerkeszthet');
+    e = (await admin('GET', `/api/events/${E}`)).data;
+    assert.equal(e.room.ver, 1); assert.equal(e.room.items.length, 5);
+    assert.deepEqual(e.room.items[4].pts, [[10, 10], [20, 30], [40, 35]]);
+    // sok kis mentésből egy naplósor
+    assert.equal((await szerk('PUT', `/api/events/${E}/room`, { items: e.room.items, ver: 1 })).data.ver, 2);
+    e = (await admin('GET', `/api/events/${E}`)).data;
+    assert.equal(e.log.filter((l) => l.x === 'Terem alaprajza módosítva').length, 1);
+  });
   let copyId;
   await step('esemény másolása', async () => {
     const r = await admin('POST', '/api/events', { name: 'Szalagavató bál 2027', date: '2027-12-11', venue: 'Aranyhíd', copyFrom: E });
@@ -251,6 +278,7 @@ async function step(name, fn) {
     const c = (await admin('GET', `/api/events/${copyId}`)).data;
     assert.equal(c.regs.length, 0); assert.equal(c.tts.length, ev.tts.length); assert.equal(c.tables.length, ev.tables.length);
     assert.equal(c.staff.length, 2); assert.equal(c.mails.pre.subject, 'Holnap: {esemény}');
+    assert.equal(c.room.items.length, 5, 'az alaprajz is átkerül'); assert.equal(c.room.ver, 0);
   });
   await step('csoportos foglalás egy név alatt: a kísérők neve automatikus, minden belépő a foglalóhoz megy', async () => {
     const c = (await admin('GET', `/api/events/${copyId}`)).data, ct = c.tts;

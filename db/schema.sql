@@ -154,3 +154,8 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS support_on boolean NOT NULL DEFAULT 
 ALTER TABLE events ADD COLUMN IF NOT EXISTS support_name text NOT NULL DEFAULT 'Támogatói jegy';
 ALTER TABLE events ADD COLUMN IF NOT EXISTS support_price integer NOT NULL DEFAULT 5000 CHECK (support_price >= 0);
 ALTER TABLE registrations ADD COLUMN IF NOT EXISTS support_qty integer NOT NULL DEFAULT 0 CHECK (support_qty BETWEEN 0 AND 100);
+
+-- A terem alaprajza (színpad, alakzatok, vonalak, feliratok). NULL = az alap alaprajz.
+-- room_ver minden mentéssel nő, így két szerkesztő nem írja felül egymást észrevétlenül.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS room_items jsonb;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS room_ver integer NOT NULL DEFAULT 0;

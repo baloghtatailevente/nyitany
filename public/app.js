@@ -48,7 +48,7 @@ new MutationObserver(() => {
 }).observe(document, { childList: true, subtree: true });
 
 // ------------------------------------------------------------------ állapot
-const S = { me: null, smtp: true, offline: false, syncing: false, pend: 0, list: [], users: [], view: 'events', evId: null, tab: 'attekintes', pick: new Set(), seatMode: 'graf', rf: 'mind', q: '', cq: '', sq: '', sel: null, selTable: null, tpl: 'pre', mp: null, m: null, mw: false, draft: null, scan: null, cam: null, camErr: null, camOff: false, loading: false };
+const S = { me: null, smtp: true, offline: false, syncing: false, pend: 0, list: [], users: [], view: 'events', evId: null, tab: 'attekintes', pick: new Set(), seatMode: 'graf', rf: 'mind', q: '', cq: '', sq: '', sel: null, selTable: null, tpl: 'pre', mp: null, m: null, mw: false, draft: null, scan: null, cam: null, camErr: null, camOff: false, loading: false, rEdit: false, rItems: null, rVer: 0, rSel: null, rTool: 'sel', rHist: [], rFut: [], rStat: '', rSnap: (() => { try { return localStorage.getItem('nyitany.snap') !== '0'; } catch (_) { return true; } })() };
 let EV = null;
 // Telefonon a listás ülésrend a használható alapértelmezés: a grafikus terem 780 px széles.
 const narrow = () => window.matchMedia && window.matchMedia('(max-width:767px)').matches;
@@ -72,7 +72,7 @@ async function api(method, path, body, opts) {
   let d = null;
   try { d = await r.json(); } catch (_) {}
   if (r.status === 401 && path !== '/api/login') { S.me = null; stopCam(); closeM(); render(); throw new Error('Jelentkezz be újra.'); }
-  if (!r.ok) throw new Error((d && d.error) || `Hiba történt (${r.status})`);
+  if (!r.ok) { const err = new Error((d && d.error) || `Hiba történt (${r.status})`); err.status = r.status; throw err; }
   return d;
 }
 const OFF = () => window.NYOFF;
@@ -457,10 +457,282 @@ function seatV(e) {
   const s = stats(e), ce = can(e, 'ules'), T = S.selTable && e.tables.find((t) => t.id === S.selTable);
   return `<div class="tool"><div class="chips"><button class="chip ${S.seatMode === 'graf' ? 'on' : ''}" data-act="smode" data-id="graf">Grafikus</button><button class="chip ${S.seatMode === 'lista' ? 'on' : ''}" data-act="smode" data-id="lista">Lista</button></div><span class="sub" style="flex:1"><b>${s.seated}</b> / ${s.gs.length} vendég leültetve, ${s.seats} férőhely</span>${ce ? `<button class="ghost" data-act="addtable">+ Új asztal</button><button class="ghost" data-act="autoseat" ${e.tables.length && s.seated < s.gs.length ? '' : 'disabled'}>Automatikus ültetés</button>` : ''}<button class="ghost" data-act="print">Nyomtatható ülésrend</button><button class="ghost" data-act="exportseat">Ülésrend Excelbe</button></div>
 <div class="seat"><aside class="side unseat"><h3>Még nincs helye</h3><input id="sq" type="search" placeholder="Keresés" value="${h(S.sq)}" aria-label="Vendég keresése"><div class="uslist" id="uslist">${unseatList(e)}</div></aside>
-<div>${S.seatMode === 'graf' ? `<p class="hint">Húzd az asztalokat a helyükre. Vendéget vagy egész csoportot a bal oldali listából húzhatsz egy asztalra, vagy koppints rá, majd az asztalra.</p><div class="roomwrap"><div class="room" id="room"><div class="stage">Színpad</div><div class="floor">Táncparkett</div><div class="door"></div><div class="doorl">Bejárat</div>${e.tables.map((t) => tbV(e, t)).join('')}</div></div>
-${T ? `<div class="panel tpanel"><div class="sech"><h3>${h(T.name)}</h3><button class="link" data-act="closetb">Bezárás</button></div>${ce ? `<div class="fg"><label><span>Asztal neve</span><input data-f="tbl.${T.id}.name" value="${h(T.name)}"></label><label><span>Férőhely</span><input type="number" min="1" max="40" data-f="tbl.${T.id}.seats" value="${T.seats}"></label></div>` : ''}<div style="margin-top:12px">${occupants(e, T.id).map((g) => `<span class="gc" draggable="true" data-drag="g:${g.id}">${h(g.n)}${ce ? `<button data-act="unseat" data-id="${g.id}" aria-label="Levétel">×</button>` : ''}</span>`).join('') || '<p class="sub">Még senki nem ül itt.</p>'}</div>${ce ? `<div class="mf"><button class="danger" data-act="deltable">Asztal törlése</button></div>` : ''}</div>` : ''}`
+<div>${S.seatMode === 'graf' ? `${S.rEdit ? roomToolbar() : `<div class="hintrow"><p class="hint">Húzd az asztalokat a helyükre. Vendéget vagy egész csoportot a bal oldali listából húzhatsz egy asztalra, vagy koppints rá, majd az asztalra.</p>${ce ? '<button class="ghost sm" data-act="redit">Terem szerkesztése</button>' : ''}</div>`}<div class="roomwrap"><div class="room ${S.rEdit ? `editing tool-${S.rTool}` : ''}" id="room"><svg id="rsvg" class="rsvg" viewBox="0 0 ${RW} ${RH}" preserveAspectRatio="none" aria-label="A terem alaprajza">${roomInner(e)}</svg>${e.tables.map((t) => tbV(e, t)).join('')}</div></div>${S.rEdit ? roomPanel() : ''}
+${T && !S.rEdit ? `<div class="panel tpanel"><div class="sech"><h3>${h(T.name)}</h3><button class="link" data-act="closetb">Bezárás</button></div>${ce ? `<div class="fg"><label><span>Asztal neve</span><input data-f="tbl.${T.id}.name" value="${h(T.name)}"></label><label><span>Férőhely</span><input type="number" min="1" max="40" data-f="tbl.${T.id}.seats" value="${T.seats}"></label></div>` : ''}<div style="margin-top:12px">${occupants(e, T.id).map((g) => `<span class="gc" draggable="true" data-drag="g:${g.id}">${h(g.n)}${ce ? `<button data-act="unseat" data-id="${g.id}" aria-label="Levétel">×</button>` : ''}</span>`).join('') || '<p class="sub">Még senki nem ül itt.</p>'}</div>${ce ? `<div class="mf"><button class="danger" data-act="deltable">Asztal törlése</button></div>` : ''}</div>` : ''}`
     : `<div class="tcards">${e.tables.map((t) => tcardV(e, t, ce)).join('')}</div>`}</div></div>`;
 }
+// --- terem alaprajza: alakzatok, vonalak, feliratok
+// A terem 1600 × 1000 egység (16:10, mint a felületen); az asztalok továbbra is százalékban állnak.
+const RW = 1600, RH = 1000, HS = 18;
+const RCOL = [['ink', 'Fekete'], ['gray', 'Szürke'], ['red', 'Piros'], ['blue', 'Kék'], ['green', 'Zöld'], ['gold', 'Arany'], ['purple', 'Lila']];
+const RFILL = [['none', 'Nincs'], ['bg', 'Fehér'], ...RCOL];
+const RTOOLS = [
+  ['sel', 'Kijelölés', '<path d="M5 3l14 8-6 2-3 6z"/>'],
+  ['rect', 'Téglalap', '<rect x="4" y="6" width="16" height="12"/>'],
+  ['ellipse', 'Ellipszis', '<ellipse cx="12" cy="12" rx="9" ry="6.5"/>'],
+  ['line', 'Vonal', '<path d="M4 20 20 4"/>'],
+  ['arrow', 'Nyíl', '<path d="M4 20 20 4M11 4h9v9"/>'],
+  ['pen', 'Szabadkézi', '<path d="M3 17c3-6 5 2 8-3s4-8 7-5 1 7 3 8"/>'],
+  ['text', 'Szöveg', '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>'],
+];
+const DEF_ROOM = [
+  { id: 'stage', t: 'rect', x: 528, y: 30, w: 544, h: 80, rot: 0, stroke: 'ink', fill: 'ink', lw: 2, dash: false, label: 'Színpad', size: 22 },
+  { id: 'floor', t: 'rect', x: 576, y: 400, w: 448, h: 280, rot: 0, stroke: 'gray', fill: 'bg', lw: 2, dash: true, label: 'Táncparkett', size: 22 },
+  { id: 'door', t: 'line', x1: 725, y1: 995, x2: 875, y2: 995, stroke: 'ink', lw: 10, dash: false, a: 0 },
+  { id: 'doorl', t: 'text', x: 800, y: 962, rot: 0, label: 'Bejárat', size: 22, stroke: 'gray', dash: false, lw: 2, bold: false },
+];
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const roomItems = (e) => clone(e.room && e.room.items ? e.room.items : DEF_ROOM);
+const rItem = (id) => S.rItems.find((i) => i.id === id);
+const rNewId = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+const pc = (c) => `var(--pc-${c})`;
+const pf = (c) => (c === 'none' ? 'none' : `var(--pf-${c})`);
+const r1 = (v) => Math.round(v * 10) / 10;
+/** A szöveg becsült befoglaló doboza (kijelöléshez). */
+const textBox = (it) => { const w = Math.max(30, String(it.label).length * it.size * 0.56), hh = it.size * 1.3; return { x: it.x - w / 2, y: it.y - hh / 2, w, h: hh }; };
+const penBox = (it) => { const xs = it.pts.map((p) => p[0]), ys = it.pts.map((p) => p[1]); const x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }; };
+/** Nyílhegy a vonal (x1,y1) → (x2,y2) végére. */
+function arrowHead(x1, y1, x2, y2, lw, col) {
+  const a = Math.atan2(y2 - y1, x2 - x1), L = 14 + lw * 3, W = 0.45;
+  const p = (k) => `${r1(x2 - L * Math.cos(a + k))},${r1(y2 - L * Math.sin(a + k))}`;
+  return `<polygon points="${r1(x2)},${r1(y2)} ${p(W)} ${p(-W)}" style="fill:${pc(col)}"/>`;
+}
+function itemSvg(it, edit) {
+  const da = it.dash ? ` stroke-dasharray="${it.lw * 4} ${it.lw * 3}"` : '';
+  const st = `stroke:${pc(it.stroke)};stroke-width:${it.lw}`;
+  const pe = edit ? ' style="cursor:move"' : '';
+  if (it.t === 'rect' || it.t === 'ellipse') {
+    const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+    const shape = it.t === 'rect' ? `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}"` : `<ellipse cx="${cx}" cy="${cy}" rx="${it.w / 2}" ry="${it.h / 2}"`;
+    const lab = it.label ? `<text x="${cx}" y="${cy}" class="rl" style="font-size:${it.size}px;fill:${it.fill === 'ink' ? 'var(--bg)' : 'var(--ink)'}">${h(it.label)}</text>` : '';
+    return `<g data-ri="${h(it.id)}" transform="rotate(${it.rot || 0} ${cx} ${cy})"${pe}>${shape} style="fill:${pf(it.fill)};${st};pointer-events:${edit ? 'all' : 'none'}"${da}/>${lab}</g>`;
+  }
+  if (it.t === 'line') {
+    const hit = edit ? `<line x1="${it.x1}" y1="${it.y1}" x2="${it.x2}" y2="${it.y2}" class="rhit"/>` : '';
+    return `<g data-ri="${h(it.id)}"${pe}>${hit}<line x1="${it.x1}" y1="${it.y1}" x2="${it.x2}" y2="${it.y2}" style="${st};stroke-linecap:${it.a ? 'butt' : 'round'}"${da}/>${it.a ? arrowHead(it.x1, it.y1, it.x2, it.y2, it.lw, it.stroke) : ''}${it.a === 2 ? arrowHead(it.x2, it.y2, it.x1, it.y1, it.lw, it.stroke) : ''}</g>`;
+  }
+  if (it.t === 'pen') {
+    const d = 'M' + it.pts.map((p) => `${p[0]} ${p[1]}`).join(' L');
+    return `<g data-ri="${h(it.id)}"${pe}>${edit ? `<path d="${d}" class="rhit"/>` : ''}<path d="${d}" style="${st};fill:none;stroke-linecap:round;stroke-linejoin:round"${da}/></g>`;
+  }
+  return `<g data-ri="${h(it.id)}" transform="rotate(${it.rot || 0} ${it.x} ${it.y})"${pe}><text x="${it.x}" y="${it.y}" class="rl rt" style="font-size:${it.size}px;fill:${pc(it.stroke)};font-weight:${it.bold ? 700 : 500};pointer-events:${edit ? 'all' : 'none'}">${h(it.label)}</text></g>`;
+}
+/** A kijelölt elem kerete és fogantyúi. */
+function selSvg(it) {
+  if (!it) return '';
+  const hd = (x, y, k, cur) => `<rect class="rhd" data-hd="${k}" x="${x - HS / 2}" y="${y - HS / 2}" width="${HS}" height="${HS}" style="cursor:${cur}"/>`;
+  if (it.t === 'line') return `<g class="rsel">${hd(it.x1, it.y1, 'p1', 'crosshair')}${hd(it.x2, it.y2, 'p2', 'crosshair')}</g>`;
+  if (it.t === 'pen') { const b = penBox(it); return `<g class="rsel"><rect class="rbox" x="${b.x - 6}" y="${b.y - 6}" width="${b.w + 12}" height="${b.h + 12}"/></g>`; }
+  const b = it.t === 'text' ? textBox(it) : it, cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  const rot = `<line class="rbox" x1="${cx}" y1="${b.y}" x2="${cx}" y2="${b.y - 40}"/><circle class="rhd" data-hd="rot" cx="${cx}" cy="${b.y - 40}" r="${HS / 2 + 1}" style="cursor:grab"/>`;
+  const handles = it.t === 'text' ? '' : [['nw', b.x, b.y, 'nwse-resize'], ['n', cx, b.y, 'ns-resize'], ['ne', b.x + b.w, b.y, 'nesw-resize'], ['e', b.x + b.w, cy, 'ew-resize'], ['se', b.x + b.w, b.y + b.h, 'nwse-resize'], ['s', cx, b.y + b.h, 'ns-resize'], ['sw', b.x, b.y + b.h, 'nesw-resize'], ['w', b.x, cy, 'ew-resize']].map((q) => hd(q[1], q[2], q[0], q[3])).join('');
+  return `<g class="rsel" transform="rotate(${it.rot || 0} ${it.t === 'text' ? it.x : cx} ${it.t === 'text' ? it.y : cy})"><rect class="rbox" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}"/>${rot}${handles}</g>`;
+}
+function roomInner(e) {
+  const edit = !!S.rEdit, items = edit ? S.rItems : roomItems(e);
+  return items.map((it) => itemSvg(it, edit)).join('') + (edit ? selSvg(rItem(S.rSel)) : '');
+}
+const rDraw = () => { const s = $('#rsvg'); if (s) s.innerHTML = roomInner(ev()); };
+const rStatTxt = () => S.rStat || 'Minden változás magától mentődik.';
+const rStatShow = () => { const s = $('#rstat'); if (s) s.textContent = rStatTxt(); };
+
+function roomToolbar() {
+  return `<div class="rtools" role="toolbar" aria-label="Rajzeszközök">${RTOOLS.map(([k, l, d]) => `<button class="ghost sm rtool ${S.rTool === k ? 'on' : ''}" data-act="rtool" data-id="${k}" aria-pressed="${S.rTool === k}" title="${l}">${sv(d)}<span>${l}</span></button>`).join('')}
+<span class="rsep"></span><button class="ghost sm" data-act="rundo" ${S.rHist.length ? '' : 'disabled'} title="Visszavonás (Ctrl+Z)">Visszavonás</button><button class="ghost sm" data-act="rredo" ${S.rFut.length ? '' : 'disabled'} title="Újra (Ctrl+Y)">Újra</button>
+<label class="ck rsnap"><input type="checkbox" data-rp="snap" ${S.rSnap ? 'checked' : ''}>Rácshoz igazítás</label><span class="sub rstat" id="rstat" aria-live="polite">${h(rStatTxt())}</span><button class="btn sm" data-act="redit">Kész</button></div>`;
+}
+function swatches(k, list, cur) {
+  return `<div class="sw" role="group" aria-label="${k === 'fill' ? 'Kitöltés' : 'Szín'}">${list.map(([c, n]) => `<button class="swb ${cur === c ? 'on' : ''}" data-act="rpc" data-k="${k}" data-id="${c}" title="${n}" aria-label="${n}" aria-pressed="${cur === c}"><i style="${c === 'none' ? '' : `background:${k === 'fill' ? pf(c) : pc(c)}`}" class="${c === 'none' ? 'nofill' : ''}"></i></button>`).join('')}</div>`;
+}
+function roomPanel() {
+  const it = rItem(S.rSel);
+  if (!it) return `<div class="panel rpanel"><h3 style="margin-top:0">Terem szerkesztése</h3><p class="sub">Válassz eszközt fent, és rajzolj a teremre húzással. A szöveget egy kattintással teheted le. Egy elemre kattintva kijelölöd: húzva mozgathatod, a sarkoknál átméretezheted, a felső körrel forgathatod.</p>
+<p class="sub" style="margin-top:8px"><b>Billentyűk:</b> Delete törlés, Ctrl+Z visszavonás, Ctrl+D másolat, nyilak mozgatás (Shifttel nagyobbat), Esc kijelölés megszüntetése. Shifttel rajzolva négyzet, kör, illetve 45°-os vonal lesz. Rácshoz igazítás közben az Alt lenyomásával szabadon mozgathatsz.</p>
+<p class="sub" style="margin-top:8px">Az asztalokat szerkesztés közben nem lehet mozgatni; a Kész gomb után a megszokott módon húzhatod őket.</p>
+<div class="mf" style="justify-content:flex-start"><button class="danger" data-act="rreset">Alap alaprajz visszaállítása</button></div></div>`;
+  const shape = it.t === 'rect' || it.t === 'ellipse', TN = { rect: 'Téglalap', ellipse: 'Ellipszis', line: it.a ? 'Nyíl' : 'Vonal', pen: 'Szabadkézi vonal', text: 'Felirat' };
+  const num = (k, l, min, max, step = 1) => `<label><span>${l}</span><input type="number" data-rp="${k}" min="${min}" max="${max}" step="${step}" value="${Math.round(it[k] || 0)}"></label>`;
+  return `<div class="panel rpanel"><div class="sech"><h3 style="margin:0">${TN[it.t]}</h3><button class="link" data-act="rdesel">Bezárás</button></div>
+<div class="fg" style="margin-top:10px">${shape || it.t === 'text' ? `<label style="grid-column:1/-1"><span>${it.t === 'text' ? 'Szöveg' : 'Felirat'}</span><input id="rlabel" data-rp="label" maxlength="80" value="${h(it.label)}"></label>` : ''}
+${shape || it.t === 'text' ? num('size', 'Betűméret', 8, 160) : ''}${shape || it.t === 'text' ? num('rot', 'Forgatás (fok)', -180, 180) : ''}
+${it.t !== 'text' ? `<label><span>Vonalvastagság</span><input type="range" data-rp="lw" min="1" max="12" value="${it.lw}"></label>` : ''}
+${it.t === 'line' ? `<label><span>Nyílhegy</span><select data-rp="a"><option value="0" ${!it.a ? 'selected' : ''}>Nincs</option><option value="1" ${it.a === 1 ? 'selected' : ''}>A végén</option><option value="2" ${it.a === 2 ? 'selected' : ''}>Mindkét végén</option></select></label>` : ''}</div>
+<div class="fg" style="margin-top:12px"><div><span class="lbl">${it.t === 'text' ? 'Szín' : 'Vonal színe'}</span>${swatches('stroke', RCOL, it.stroke)}</div>${shape ? `<div><span class="lbl">Kitöltés</span>${swatches('fill', RFILL, it.fill)}</div>` : ''}</div>
+<div class="rrow">${it.t !== 'text' ? `<label class="ck"><input type="checkbox" data-rp="dash" ${it.dash ? 'checked' : ''}>Szaggatott</label>` : `<label class="ck"><input type="checkbox" data-rp="bold" ${it.bold ? 'checked' : ''}>Félkövér</label>`}</div>
+<div class="mf" style="justify-content:flex-start"><button class="ghost sm" data-act="rfront">Előre hozás</button><button class="ghost sm" data-act="rback">Hátra küldés</button><button class="ghost sm" data-act="rdup">Másolat</button><button class="danger sm" data-act="rdel">Törlés</button></div></div>`;
+}
+
+// előzmények és mentés
+function rPush(before) { S.rHist.push(before || JSON.stringify(S.rItems)); if (S.rHist.length > 60) S.rHist.shift(); S.rFut = []; }
+function rSave() { clearTimeout(S.rT); S.rStat = 'Mentés…'; rStatShow(); S.rT = setTimeout(rFlush, 500); }
+async function rFlush() {
+  clearTimeout(S.rT); S.rT = null;
+  const e = ev(); if (!e || !S.rItems || S.rSaving) { if (S.rSaving) S.rAgain = true; return; }
+  S.rSaving = true;
+  const items = clone(S.rItems);
+  try {
+    const r = await api('PUT', `/api/events/${e.id}/room`, { items, ver: S.rVer });
+    S.rVer = r.ver; e.room = { items: r.items, ver: r.ver }; S.rStat = 'Mentve';
+  } catch (err) {
+    if (err.status === 409) {
+      toast('Közben valaki más is módosította a terem alaprajzát. Betöltöttem a legfrissebb változatot.');
+      S.rSaving = false; S.rAgain = false;
+      await loadEv(); S.rItems = roomItems(ev()); S.rVer = ev().room.ver; S.rHist = []; S.rFut = []; S.rSel = null; S.rStat = ''; render(); return;
+    }
+    S.rStat = 'Nem sikerült menteni: ' + err.message;
+  }
+  S.rSaving = false; rStatShow();
+  if (S.rAgain) { S.rAgain = false; rFlush(); }
+}
+function rCommit(before) { rPush(before); rSave(); }
+function rEnter() { const e = ev(); S.rEdit = true; S.rItems = roomItems(e); S.rVer = e.room ? e.room.ver : 0; S.rHist = []; S.rFut = []; S.rSel = null; S.rTool = 'sel'; S.rStat = ''; S.selTable = null; S.sel = null; }
+async function rLeave() { if (!S.rEdit) return; if (S.rT || S.rSaving) await rFlush(); S.rEdit = false; S.rSel = null; S.rItems = null; }
+function rUndo() { if (!S.rHist.length) return; S.rFut.push(JSON.stringify(S.rItems)); S.rItems = JSON.parse(S.rHist.pop()); rSave(); render(); } // a kijelölés megmarad: újra-lépésnél az elem kijelölve tér vissza
+function rRedo() { if (!S.rFut.length) return; S.rHist.push(JSON.stringify(S.rItems)); S.rItems = JSON.parse(S.rFut.pop()); rSave(); render(); } // a kijelölés megmarad: újra-lépésnél az elem kijelölve tér vissza
+function rDup() {
+  const it = rItem(S.rSel); if (!it) return;
+  rPush(); const c = clone(it); c.id = rNewId();
+  const d = 30;
+  if (c.t === 'line') { c.x1 += d; c.y1 += d; c.x2 += d; c.y2 += d; } else if (c.t === 'pen') c.pts = c.pts.map((p) => [p[0] + d, p[1] + d]); else { c.x += d; c.y += d; }
+  S.rItems.splice(S.rItems.indexOf(it) + 1, 0, c); S.rSel = c.id; rSave(); render();
+}
+function rDel() { const it = rItem(S.rSel); if (!it) return; rPush(); S.rItems.splice(S.rItems.indexOf(it), 1); S.rSel = null; rSave(); render(); }
+function rMove(it, dx, dy) {
+  if (it.t === 'line') { it.x1 += dx; it.y1 += dy; it.x2 += dx; it.y2 += dy; } else if (it.t === 'pen') it.pts = it.pts.map((p) => [p[0] + dx, p[1] + dy]); else { it.x += dx; it.y += dy; }
+}
+
+// rajzolás és szerkesztés egérrel, ujjal
+let rOp = null;
+const rPt = (x) => { const r = $('#rsvg').getBoundingClientRect(); return { x: (x.clientX - r.left) / r.width * RW, y: (x.clientY - r.top) / r.height * RH }; };
+const snap = (v, x) => (S.rSnap && !x.altKey ? Math.round(v / 20) * 20 : Math.round(v));
+/** Shifttel a vonal 45°-os lépésekben áll. */
+function lock45(ax, ay, bx, by) { const a = Math.round(Math.atan2(by - ay, bx - ax) / (Math.PI / 4)) * (Math.PI / 4), L = Math.hypot(bx - ax, by - ay); return [r1(ax + L * Math.cos(a)), r1(ay + L * Math.sin(a))]; }
+document.addEventListener('pointerdown', (x) => {
+  if (!S.rEdit || x.button > 0) return;
+  const svg = x.target.closest && x.target.closest('#rsvg'); if (!svg) return;
+  x.preventDefault();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  const p = rPt(x), hd = x.target.closest('[data-hd]'), g = x.target.closest('[data-ri]'), before = JSON.stringify(S.rItems);
+  if (hd && rItem(S.rSel)) rOp = { mode: 'resize', h: hd.dataset.hd, id: S.rSel, orig: clone(rItem(S.rSel)), p0: p, before };
+  else if (S.rTool !== 'sel') {
+    const sx = snap(p.x, x), sy = snap(p.y, x), id = rNewId(), base = { id, stroke: 'ink', lw: 2, dash: false };
+    const T = S.rTool, it = T === 'rect' || T === 'ellipse' ? { ...base, t: T, x: sx, y: sy, w: 0, h: 0, rot: 0, fill: 'bg', label: '', size: 22 }
+      : T === 'line' || T === 'arrow' ? { ...base, t: 'line', x1: sx, y1: sy, x2: sx, y2: sy, lw: 3, a: T === 'arrow' ? 1 : 0 }
+      : T === 'pen' ? { ...base, t: 'pen', lw: 3, pts: [[r1(p.x), r1(p.y)]] }
+      : { ...base, t: 'text', x: sx, y: sy, rot: 0, label: 'Felirat', size: 28, bold: false };
+    S.rItems.push(it); S.rSel = id;
+    rOp = { mode: 'draw', id, p0: { x: sx, y: sy }, before };
+  } else if (g) { S.rSel = g.dataset.ri; rOp = { mode: 'move', id: S.rSel, orig: clone(rItem(S.rSel)), p0: p, before }; }
+  else { S.rSel = null; render(); return; }
+  try { svg.setPointerCapture(x.pointerId); } catch (_) {}
+  rDraw();
+});
+document.addEventListener('pointermove', (x) => {
+  if (!rOp) return;
+  const it = rItem(rOp.id); if (!it) return;
+  const p = rPt(x);
+  if (!rOp.changed && Math.hypot(p.x - rOp.p0.x, p.y - rOp.p0.y) < 3) return;
+  rOp.changed = true;
+  if (rOp.mode === 'move') {
+    const o = rOp.orig, ref = o.t === 'line' ? [o.x1, o.y1] : o.t === 'pen' ? [o.pts[0][0], o.pts[0][1]] : [o.x, o.y];
+    const nx = snap(ref[0] + p.x - rOp.p0.x, x), ny = snap(ref[1] + p.y - rOp.p0.y, x);
+    Object.assign(it, clone(o)); rMove(it, nx - ref[0], ny - ref[1]);
+  } else if (rOp.mode === 'draw') {
+    const a = rOp.p0;
+    if (it.t === 'pen') { const l = it.pts[it.pts.length - 1]; if (Math.hypot(p.x - l[0], p.y - l[1]) >= 4 && it.pts.length < 600) it.pts.push([r1(p.x), r1(p.y)]); }
+    else if (it.t === 'line') { let [bx, by] = [snap(p.x, x), snap(p.y, x)]; if (x.shiftKey) [bx, by] = lock45(a.x, a.y, bx, by); it.x2 = bx; it.y2 = by; }
+    else if (it.t === 'text') { it.x = snap(p.x, x); it.y = snap(p.y, x); }
+    else {
+      let bx = snap(p.x, x), by = snap(p.y, x);
+      if (x.shiftKey) { const s = Math.max(Math.abs(bx - a.x), Math.abs(by - a.y)); bx = a.x + Math.sign(bx - a.x || 1) * s; by = a.y + Math.sign(by - a.y || 1) * s; }
+      it.x = Math.min(a.x, bx); it.y = Math.min(a.y, by); it.w = Math.abs(bx - a.x); it.h = Math.abs(by - a.y);
+    }
+  } else if (rOp.mode === 'resize') {
+    const o = rOp.orig, k = rOp.h;
+    if (k === 'p1' || k === 'p2') {
+      const [ox, oy] = k === 'p1' ? [o.x2, o.y2] : [o.x1, o.y1];
+      let [bx, by] = [snap(p.x, x), snap(p.y, x)]; if (x.shiftKey) [bx, by] = lock45(ox, oy, bx, by);
+      if (k === 'p1') { it.x1 = bx; it.y1 = by; } else { it.x2 = bx; it.y2 = by; }
+    } else if (k === 'rot') {
+      const b = o.t === 'text' ? { x: o.x, y: o.y, w: 0, h: 0 } : o, cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+      let ang = Math.atan2(p.y - cy, p.x - cx) * 180 / Math.PI + 90;
+      ang = x.shiftKey || S.rSnap ? Math.round(ang / 15) * 15 : Math.round(ang);
+      if (ang > 180) ang -= 360;
+      it.rot = ang;
+    } else {
+      // átméretezés az elem saját (elforgatott) koordinátáiban: a szemközti oldal helyben marad
+      const th = (o.rot || 0) * Math.PI / 180, cs = Math.cos(th), sn = Math.sin(th), cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+      const dx = p.x - cx, dy = p.y - cy;
+      let lx = dx * cs + dy * sn, ly = -dx * sn + dy * cs;
+      if (!o.rot && S.rSnap && !x.altKey) { lx = snap(cx + lx, x) - cx; ly = snap(cy + ly, x) - cy; }
+      let l = -o.w / 2, r = o.w / 2, t = -o.h / 2, b = o.h / 2;
+      if (k.includes('w')) l = Math.min(lx, r - 8);
+      if (k.includes('e')) r = Math.max(lx, l + 8);
+      if (k.includes('n')) t = Math.min(ly, b - 8);
+      if (k.includes('s')) b = Math.max(ly, t + 8);
+      if (x.shiftKey && k.length === 2) { const s = Math.max(r - l, b - t); if (k.includes('w')) l = r - s; else r = l + s; if (k.includes('n')) t = b - s; else b = t + s; }
+      const w = r - l, hh = b - t, mx = (l + r) / 2, my = (t + b) / 2;
+      const wx = cx + mx * cs - my * sn, wy = cy + mx * sn + my * cs;
+      it.w = r1(w); it.h = r1(hh); it.x = r1(wx - w / 2); it.y = r1(wy - hh / 2);
+    }
+  }
+  rDraw();
+});
+document.addEventListener('pointerup', () => {
+  if (!rOp) return;
+  const op = rOp; rOp = null;
+  const it = rItem(op.id);
+  if (op.mode === 'draw' && it) {
+    // egy kattintásra is legyen értelmes méretű elem
+    if ((it.t === 'rect' || it.t === 'ellipse') && it.w < 10 && it.h < 10) { const w = it.t === 'rect' ? 160 : 120, hh = it.t === 'rect' ? 100 : 120; it.x = op.p0.x - w / 2; it.y = op.p0.y - hh / 2; it.w = w; it.h = hh; }
+    if (it.t === 'line' && Math.hypot(it.x2 - it.x1, it.y2 - it.y1) < 10) it.x2 = it.x1 + 160;
+    if (it.t === 'pen' && it.pts.length < 2) { S.rItems.splice(S.rItems.indexOf(it), 1); S.rSel = null; render(); return; }
+    S.rTool = 'sel';
+    rCommit(op.before); render();
+    if (it.t === 'text') { const l = $('#rlabel'); if (l) { l.focus(); l.select(); } }
+    return;
+  }
+  if (op.changed) rCommit(op.before);
+  render();
+});
+document.addEventListener('pointercancel', () => { if (rOp) { S.rItems = JSON.parse(rOp.before); rOp = null; render(); } });
+document.addEventListener('keydown', (x) => {
+  if (!S.rEdit || S.m || S.view !== 'event' || S.tab !== 'ules') return;
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox') return;
+  const mod = x.ctrlKey || x.metaKey, k = x.key.toLowerCase();
+  if (mod && k === 'z') { x.preventDefault(); if (x.shiftKey) rRedo(); else rUndo(); return; }
+  if (mod && k === 'y') { x.preventDefault(); rRedo(); return; }
+  if (x.key === 'Escape') { if (S.rSel) S.rSel = null; else S.rTool = 'sel'; render(); return; }
+  if (!S.rSel) return;
+  if (x.key === 'Delete' || x.key === 'Backspace') { x.preventDefault(); rDel(); return; }
+  if (mod && k === 'd') { x.preventDefault(); rDup(); return; }
+  const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[x.key];
+  if (dir) {
+    x.preventDefault();
+    if (!S.rNudge) { rPush(); S.rNudge = true; }
+    const st = x.shiftKey ? 20 : 2;
+    rMove(rItem(S.rSel), dir[0] * st, dir[1] * st); rDraw();
+    clearTimeout(S.rNudgeT); S.rNudgeT = setTimeout(() => { S.rNudge = false; }, 700);
+    rSave();
+  }
+});
+// tulajdonságpanel: gépelés közben élőben frissül, változáskor (egyszer) kerül az előzményekbe
+document.addEventListener('focusin', (x) => { if (x.target.dataset && x.target.dataset.rp && S.rEdit) S.rBefore = JSON.stringify(S.rItems); });
+function rProp(el, final) {
+  const k = el.dataset.rp;
+  if (k === 'snap') { S.rSnap = el.checked; try { localStorage.setItem('nyitany.snap', S.rSnap ? '1' : '0'); } catch (_) {} return; }
+  const it = rItem(S.rSel); if (!it) return;
+  if (k === 'label') it.label = el.value.slice(0, 80);
+  else if (k === 'dash' || k === 'bold') it[k] = el.checked;
+  else if (k === 'a') it.a = Number(el.value);
+  else { const n = Number(el.value); if (!Number.isFinite(n)) return; const lim = { size: [8, 160], rot: [-180, 180], lw: [1, 12] }[k]; it[k] = Math.min(lim[1], Math.max(lim[0], n)); }
+  rDraw();
+  if (final) { rCommit(S.rBefore || undefined); S.rBefore = JSON.stringify(S.rItems); if (el.type === 'checkbox' || el.tagName === 'SELECT') render(); }
+}
+document.addEventListener('input', (x) => { if (x.target.dataset && x.target.dataset.rp && S.rEdit && x.target.type !== 'checkbox') rProp(x.target, false); });
+document.addEventListener('change', (x) => { if (x.target.dataset && x.target.dataset.rp && S.rEdit) rProp(x.target, true); });
+
 async function seatItem(item, tid) {
   const e = ev();
   if (!can(e, 'ules') || !item) return;
@@ -848,7 +1120,7 @@ document.addEventListener('submit', async (x) => {
 async function onAct(a, id, b, x) {
   const e = ev();
   switch (a) {
-    case 'home': S.view = 'events'; S.selTable = null; return refresh();
+    case 'home': await rLeave(); S.view = 'events'; S.selTable = null; return refresh();
     case 'users': S.view = 'users'; return refresh();
     case 'logout': {
       if (OFF() && OFF().pendingAny()) { toast('Van még kiküldetlen beléptetés. Előbb küldd ki, vagy dobd el a sort a Beléptetés lapon.'); return; }
@@ -858,8 +1130,8 @@ async function onAct(a, id, b, x) {
     }
     case 'pw': modal(() => `<h2>Jelszó módosítása</h2><div class="fg" style="margin-top:14px"><label><span>Jelenlegi jelszó</span><input id="po" type="password" autocomplete="current-password"></label><label><span>Új jelszó (legalább 8 karakter)</span><input id="pn" type="password" autocomplete="new-password"></label></div><p class="err" id="perr" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="pwsave">Mentés</button></div>`); return;
     case 'pwsave': try { await api('POST', '/api/me/password', { old: $('#po').value, password: $('#pn').value }); closeM(); toast('Jelszó módosítva'); } catch (err) { formErr('perr', err.message); } return;
-    case 'openev': S.pick.clear(); S.view = 'event'; S.evId = id; S.tab = 'attekintes'; S.q = ''; S.cq = ''; S.sq = ''; S.rf = 'mind'; S.selTable = null; S.sel = null; S.mp = null; S.scan = null; S.camErr = null; S.camOff = false; EV = null; render(); return refresh();
-    case 'tab': S.tab = id; S.selTable = null; S.scan = null; S.camErr = null; S.camOff = false; if (id === 'belep') primeAudio(); render(); return;
+    case 'openev': await rLeave(); S.pick.clear(); S.view = 'event'; S.evId = id; S.tab = 'attekintes'; S.q = ''; S.cq = ''; S.sq = ''; S.rf = 'mind'; S.selTable = null; S.sel = null; S.mp = null; S.scan = null; S.camErr = null; S.camOff = false; EV = null; render(); return refresh();
+    case 'tab': await rLeave(); S.tab = id; S.selTable = null; S.scan = null; S.camErr = null; S.camOff = false; if (id === 'belep') primeAudio(); render(); return;
     case 'gofilter': S.tab = 'jel'; S.rf = id; render(); return;
     case 'rf': S.rf = id; render(); return;
     case 'pick': {
@@ -944,7 +1216,18 @@ async function onAct(a, id, b, x) {
     case 'restore': await api('POST', `/api/registrations/${S.rid}/restore`); await loadEv(); render(); reModal(); return;
     case 'resend': { const r = await api('POST', `/api/registrations/${S.rid}/resend`); toast(`Visszaigazolás megy ide: ${r.email}`); await loadEv(); return; }
     case 'x': closeM(); return;
-    case 'smode': S.seatMode = id; S.selTable = null; try { localStorage.setItem('nyitany-seatmode', id); } catch (_) {} render(); return;
+    case 'redit': if (S.rEdit) { await rLeave(); await loadEv(); } else rEnter(); render(); return;
+    case 'rtool': S.rTool = id; S.rSel = null; render(); return;
+    case 'rundo': rUndo(); return;
+    case 'rredo': rRedo(); return;
+    case 'rdel': rDel(); return;
+    case 'rdup': rDup(); return;
+    case 'rdesel': S.rSel = null; render(); return;
+    case 'rfront': case 'rback': { const it = rItem(S.rSel); if (!it) return; rPush(); S.rItems.splice(S.rItems.indexOf(it), 1); if (a === 'rfront') S.rItems.push(it); else S.rItems.unshift(it); rSave(); render(); return; }
+    case 'rpc': { const it = rItem(S.rSel); if (!it) return; rPush(); it[b.dataset.k] = id; rSave(); render(); return; }
+    case 'rreset': modal(() => `<h2>Alap alaprajz visszaállítása</h2><p class="sub" style="margin-top:8px">Minden rajzolt alakzat, vonal és felirat törlődik, és visszakerül az alap színpad, táncparkett és bejárat. Az asztalok a helyükön maradnak. Visszavonással még visszahozhatod.</p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="danger" data-act="rreset-ok">Visszaállítás</button></div>`); return;
+    case 'rreset-ok': closeM(); rPush(); S.rItems = clone(DEF_ROOM); S.rSel = null; rSave(); render(); return;
+    case 'smode': await rLeave(); S.seatMode = id; S.selTable = null; try { localStorage.setItem('nyitany-seatmode', id); } catch (_) {} render(); return;
     case 'sel': {
       S.sel = S.sel === id ? null : id;
       const l = $('#uslist'); if (l) { const sc = l.scrollTop; l.innerHTML = unseatList(e); l.scrollTop = sc; }
@@ -1127,7 +1410,7 @@ document.addEventListener('drop', async (x) => {
 
 // több eszközös munka: a nyitott eseményt időnként frissítjük
 setInterval(async () => {
-  if (!S.me || S.view !== 'event' || S.m || drag || document.visibilityState !== 'visible') return;
+  if (!S.me || S.view !== 'event' || S.m || drag || S.rEdit || document.visibilityState !== 'visible') return;
   const a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
   try { await loadEv(); if (S.tab === 'belep') updCheck(); else render(); } catch (_) {}

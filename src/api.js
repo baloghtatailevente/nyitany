@@ -204,7 +204,7 @@ R('POST', '/api/events', 'admin', async (ctx) => {
        VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, 'Hozzájárulok, hogy a szervezők a megadott adataimat az esemény lebonyolításához kezeljék.'),COALESCE($8,30),$9,$10,$11,$12) RETURNING id`,
       [o.name, slug, o.event_date, o.event_time || '', o.venue, o.capacity, src ? src.gdpr_text : null, src ? src.gdpr_days : null, m.confirm_subject, m.confirm_body, m.pre_subject, m.pre_body]);
     if (src) {
-      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price]);
+      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items)]);
       await t.run('INSERT INTO ticket_types (event_id, name, price, quota, sort) SELECT $1, name, price, quota, sort FROM ticket_types WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO form_fields (event_id, key, label, type, required, who, options, locked, sort) SELECT $1, key, label, type, required, who, options, locked, sort FROM form_fields WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO seat_tables (event_id, name, shape, seats, x, y) SELECT $1, name, shape, seats, x, y FROM seat_tables WHERE event_id=$2 ORDER BY id', [e.id, src.id]);
@@ -265,6 +265,7 @@ async function bundle(eid, acc) {
   return {
     id: String(e.id), name: e.name, slug: e.slug, date: isoDate(e.event_date), time: e.event_time, venue: e.venue, cap: e.capacity,
     support: { on: e.support_on, name: e.support_name, price: Number(e.support_price) },
+    room: { items: e.room_items || null, ver: Number(e.room_ver) },
     open: e.is_open, anon: e.anonymized, lvl: acc.lvl, perms: acc.perms, smtp: mail.smtpConfigured(),
     gdpr: { text: e.gdpr_text, days: e.gdpr_days },
     mails: { confirm: { subject: e.mail_confirm_subject, body: e.mail_confirm_body }, pre: { subject: e.mail_pre_subject, body: e.mail_pre_body } },
@@ -576,6 +577,47 @@ R('DELETE', '/api/payments/:pid', 'user', async (ctx) => {
 });
 
 // ---------------------------------------------------------------- ülésrend
+// A terem alaprajza: alakzatok a 1600 × 1000-es teremben (16:10, mint a felületen).
+const ROOM_COLORS = ['ink', 'gray', 'red', 'blue', 'green', 'gold', 'purple'];
+const ROOM_FILLS = ['none', 'bg', ...ROOM_COLORS];
+function cleanRoom(input) {
+  if (input === null) return null;
+  if (!Array.isArray(input)) throw bad('Hibás alaprajz.');
+  if (input.length > 300) throw bad('Az alaprajzon legfeljebb 300 elem lehet.');
+  const n = (v, min, max, d = 0) => { const x = Number(v); return Number.isFinite(x) ? Math.min(max, Math.max(min, Math.round(x * 10) / 10)) : d; };
+  const col = (v, list, d) => (list.includes(v) ? v : d);
+  const P = [-400, 2000]; // kicsit túl is nyúlhat a termen
+  const ids = new Set();
+  return input.map((raw, i) => {
+    const o = raw && typeof raw === 'object' ? raw : {};
+    if (!['rect', 'ellipse', 'line', 'text', 'pen'].includes(o.t)) throw bad('Hibás alaprajz-elem.');
+    const id = typeof o.id === 'string' && /^[\w-]{1,24}$/.test(o.id) && !ids.has(o.id) ? o.id : `i${i}-${randomCode(4)}`;
+    ids.add(id);
+    const it = { id, t: o.t, stroke: col(o.stroke, ROOM_COLORS, 'ink'), lw: n(o.lw, 1, 12, 2), dash: o.dash === true };
+    const label = () => str(o.label ?? '', 'felirat', { max: 80 });
+    if (o.t === 'rect' || o.t === 'ellipse') Object.assign(it, { x: n(o.x, ...P), y: n(o.y, ...P), w: n(o.w, 4, 2400, 100), h: n(o.h, 4, 2400, 100), rot: n(o.rot, -360, 360), fill: col(o.fill, ROOM_FILLS, 'none'), label: label(), size: n(o.size, 8, 160, 22) });
+    else if (o.t === 'line') Object.assign(it, { x1: n(o.x1, ...P), y1: n(o.y1, ...P), x2: n(o.x2, ...P), y2: n(o.y2, ...P), a: [0, 1, 2].includes(o.a) ? o.a : 0 });
+    else if (o.t === 'text') Object.assign(it, { x: n(o.x, ...P), y: n(o.y, ...P), rot: n(o.rot, -360, 360), label: label() || 'Felirat', size: n(o.size, 8, 160, 28), bold: o.bold === true });
+    else {
+      if (!Array.isArray(o.pts) || o.pts.length < 2 || o.pts.length > 600) throw bad('Hibás szabadkézi vonal.');
+      it.pts = o.pts.map((q) => [n(q && q[0], ...P), n(q && q[1], ...P)]);
+    }
+    return it;
+  });
+}
+R('PUT', '/api/events/:eid/room', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'ules');
+  const items = cleanRoom(ctx.body.items);
+  const ver = int(ctx.body.ver, 'verzió', { min: 0 });
+  const r = await db.one('UPDATE events SET room_items=$3::jsonb, room_ver=room_ver+1 WHERE id=$1 AND room_ver=$2 RETURNING room_ver', [eid, ver, items === null ? null : JSON.stringify(items)]);
+  if (!r) throw new HttpError(409, 'Közben valaki más is módosította a terem alaprajzát.');
+  // szerkesztés közben sok kis mentés megy: egy szerkesztésről elég egy naplósor negyedóránként
+  const recent = await db.one(`SELECT 1 AS x FROM audit_log WHERE event_id=$1 AND user_name=$2 AND text='Terem alaprajza módosítva' AND created_at > now() - interval '15 minutes'`, [eid, ctx.user.name]);
+  if (!recent) await log(db, eid, ctx.user.name, 'Terem alaprajza módosítva');
+  return { ver: Number(r.room_ver), items };
+});
+
 R('POST', '/api/events/:eid/tables', 'user', async (ctx) => {
   const eid = id(ctx.params.eid);
   await need(ctx.user, eid, 'ules');
