@@ -16,14 +16,16 @@ const mail = require('../src/mail');
 const BASE = `http://localhost:${process.env.PORT}`;
 function client() {
   let cookie = '';
-  return async (method, path, body, { header = true } = {}) => {
+  // raw: nyers törzs (fájlfeltöltés) a megadott típussal; bin: a válasz bájtjai és fejlécei (letöltés)
+  return async (method, path, body, { header = true, raw, type, bin } = {}) => {
     const res = await fetch(BASE + path, {
       method,
-      headers: { 'Content-Type': 'application/json', ...(header ? { 'X-Nyitany': '1' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { 'Content-Type': raw !== undefined ? type : 'application/json', ...(header ? { 'X-Nyitany': '1' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+      body: raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body),
     });
     const sc = res.headers.get('set-cookie');
     if (sc) cookie = sc.split(';')[0];
+    if (bin) return { status: res.status, headers: res.headers, buf: Buffer.from(await res.arrayBuffer()) };
     const data = await res.json().catch(() => null);
     return { status: res.status, data };
   };
@@ -85,7 +87,7 @@ async function step(name, fn) {
     assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { level: 'belep' })).status, 200);
     await szerk('POST', '/api/login', { email: 'bence@example.hu', password: 'bence-jelszo' });
     await belep('POST', '/api/login', { email: 'reka@example.hu', password: 'reka-jelszo1' });
-    const list = (await szerk('GET', '/api/events')).data; assert.equal(list.length, 1); assert.equal(list[0].lvl, 'staff'); assert.equal(list[0].perms.length, 7);
+    const list = (await szerk('GET', '/api/events')).data; assert.equal(list.length, 1); assert.equal(list[0].lvl, 'staff'); assert.equal(list[0].perms.length, 10, 'mindenhez: a kivetítő, a szavazás és a ruhatár is');
     assert.deepEqual((await belep('GET', '/api/events')).data[0].perms, ['belep']);
   });
   await step('jogosultságok: szerkesztő nem állít be, beléptető nem rögzít', async () => {
@@ -328,6 +330,211 @@ async function step(name, fn) {
     assert.equal((await anon('GET', `/api/public/${c.slug}`)).data.support, null);
     assert.equal((await anon('POST', `/api/public/${c.slug}/register`, { consent: true, guests: G1(), supportQty: 1 })).status, 400);
   });
+  await step('kivetítő: titkos link, üzenetek, érkezők, próbaüdvözlés, újragenerálás', async () => {
+    assert.equal((await belep('POST', `/api/events/${E}/screen/token`)).status, 403, 'csak beléptetés: nincs kivetítő');
+    assert.equal((await belep('GET', `/api/events/${E}`)).data.screen, null);
+    const r = await szerk('POST', `/api/events/${E}/screen/token`);
+    assert.equal(r.status, 200); const tok = r.data.token; assert.ok(tok.length >= 20);
+    let s = await anon('GET', `/api/screen/${tok}`);
+    assert.equal(s.status, 200); assert.equal(s.data.name, 'Szalagavató bál 2026'); assert.ok(s.data.tables.length > 0);
+    assert.ok(s.data.total >= 2); assert.ok(Array.isArray(s.data.arrivals));
+    assert.equal(s.data.msgs.length, 0); assert.equal(s.data.names, true);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { msgs: ['x'.repeat(161)] })).status, 400);
+    assert.equal(s.data.theme, 'ejfel', 'alap színkombó');
+    assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { theme: 'neon<script>' })).status, 400);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { theme: 'naplemente' })).status, 200);
+    assert.equal((await anon('GET', `/api/screen/${tok}`)).data.theme, 'naplemente');
+    assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { msgs: ['Ruhatár balra', '  ', 'Vacsora 20:00'], names: false })).status, 200);
+    // friss beléptetés: megjelenik, de név nélkül, mert a nevek ki vannak kapcsolva
+    const lili = pubReg.guests[0];
+    assert.equal((await szerk('POST', `/api/guests/${lili.id}/checkin`, { in: true })).status, 200);
+    s = await anon('GET', `/api/screen/${tok}`);
+    assert.deepEqual(s.data.msgs, ['Ruhatár balra', 'Vacsora 20:00']);
+    const a = s.data.arrivals.find((x) => x.id === lili.id); assert.ok(a, 'a friss érkező látszik'); assert.equal(a.n, null);
+    assert.equal(a.r, pubReg.id, 'a foglalás is látszik, a társaság egyben üdvözölhető');
+    assert.equal(a.b, true, 'ő a foglaló');
+    await szerk('PATCH', `/api/events/${E}/screen`, { names: true });
+    assert.equal((await anon('GET', `/api/screen/${tok}`)).data.arrivals.find((x) => x.id === lili.id).n, 'Kovács Lili');
+    assert.equal((await szerk('POST', `/api/events/${E}/screen/ping`)).status, 200);
+    assert.ok((await anon('GET', `/api/screen/${tok}`)).data.arrivals.some((x) => x.test && x.n === 'Próba Vendég'));
+    const r2 = await szerk('POST', `/api/events/${E}/screen/token`);
+    assert.notEqual(r2.data.token, tok);
+    assert.equal((await anon('GET', `/api/screen/${tok}`)).status, 404, 'a régi link megszűnt');
+    assert.equal((await anon('GET', `/api/screen/${r2.data.token}`)).status, 200);
+    assert.equal((await szerk('GET', `/api/events/${E}`)).data.screen.token, r2.data.token);
+  });
+
+  await step('szavazás: kiírás, kiküldés a bent lévőknek, szavazás a levélből, lezárás', async () => {
+    assert.equal((await belep('POST', `/api/events/${E}/polls`, { question: 'X?', options: ['a', 'b'] })).status, 403);
+    assert.equal((await szerk('POST', `/api/events/${E}/polls`, { question: 'Ki legyen a bálkirálynő?', options: ['Anna'] })).status, 400);
+    assert.equal((await szerk('POST', `/api/events/${E}/polls`, { question: 'Ki legyen a bálkirálynő?', options: ['Anna', 'anna'] })).status, 400);
+    const c = await szerk('POST', `/api/events/${E}/polls`, { question: 'Ki legyen a bálkirálynő?', options: ['Anna', ' Lili ', ''] });
+    assert.equal(c.status, 200); const pid = c.data.id;
+    // bent van: Nagy Anna és Kovács Lili, mindkettőnek van e-mail címe
+    let p = (await szerk('GET', `/api/events/${E}`)).data.polls.find((x) => x.id === pid);
+    assert.equal(p.status, 'draft'); assert.deepEqual(p.opts.map((o) => o.label), ['Anna', 'Lili']); assert.equal(p.waiting, 2);
+    assert.equal((await szerk('PATCH', `/api/polls/${pid}`, { question: 'Ki legyen az est bálkirálynője?' })).status, 200);
+    // Lili kilép (beléptetés visszavonva): csak Anna kapja meg
+    assert.equal((await szerk('POST', `/api/guests/${pubReg.guests[0].id}/checkin`, { in: false })).status, 200);
+    const n0 = mail.__sent.length;
+    let s = await szerk('POST', `/api/polls/${pid}/send`);
+    assert.equal(s.status, 200); assert.equal(s.data.queued, 1);
+    await mail.idle(); assert.equal(mail.__sent.length, n0 + 1);
+    const m = mail.__sent.at(-1);
+    assert.equal(m.to.address, 'anna@example.hu'); assert.match(m.subject, /^Szavazás: Ki legyen az est bálkirálynője\?$/);
+    assert.match(m.from.name, /Szalagavató.* \| Nyitány/);
+    const tokA = /\/sz\/([\w-]+)\?v=o1/.exec(m.text)[1]; assert.ok(m.html.includes(`/sz/${tokA}?v=o2`));
+    assert.equal((await szerk('POST', `/api/polls/${pid}/send`)).data.queued, 0, 'kétszer nem kap');
+    assert.equal((await szerk('PATCH', `/api/polls/${pid}`, { options: ['a', 'b'] })).status, 400, 'kiküldés után a lehetőségek nem változnak');
+    // később érkező: Lili belép, és a második kiküldéssel ő is megkapja
+    await szerk('POST', `/api/guests/${pubReg.guests[0].id}/checkin`, { in: true });
+    p = (await szerk('GET', `/api/events/${E}`)).data.polls.find((x) => x.id === pid);
+    assert.equal(p.status, 'open'); assert.equal(p.sent, 1); assert.equal(p.waiting, 1);
+    assert.equal((await szerk('POST', `/api/polls/${pid}/send`)).data.queued, 1);
+    await mail.idle(); assert.equal(mail.__sent.at(-1).to.address, 'lili@example.hu');
+    // a levél linkje csak megnyitja az oldalt; szavazni csak a megerősítéssel (POST) lehet
+    let v = await anon('GET', `/api/vote/${tokA}`);
+    assert.equal(v.status, 200); assert.equal(v.data.status, 'open'); assert.equal(v.data.choice, null); assert.equal(v.data.result, undefined);
+    assert.equal((await anon('GET', '/api/vote/nincs-ilyen')).status, 404);
+    assert.equal((await anon('POST', `/api/vote/${tokA}`, { choice: 'o2' }, { header: false })).status, 403);
+    assert.equal((await anon('POST', `/api/vote/${tokA}`, { choice: 'o9' })).status, 400);
+    assert.equal((await anon('POST', `/api/vote/${tokA}`, { choice: 'o2' })).status, 200);
+    assert.equal((await anon('POST', `/api/vote/${tokA}`, { choice: 'o1' })).status, 200, 'meggondolhatja magát');
+    assert.equal((await anon('GET', `/api/vote/${tokA}`)).data.choice, 'o1');
+    p = (await szerk('GET', `/api/events/${E}`)).data.polls.find((x) => x.id === pid);
+    assert.equal(p.votes, 1); assert.equal(p.opts[0].votes, 1); assert.equal(p.opts[1].votes, 0);
+    // a kivetítő a nyitott szavazást mutatja, nevek nélkül
+    const tok = (await szerk('GET', `/api/events/${E}`)).data.screen.token;
+    const sp = (await anon('GET', `/api/screen/${tok}`)).data.poll;
+    assert.equal(sp.q, 'Ki legyen az est bálkirálynője?'); assert.equal(sp.votes, 1); assert.equal(sp.status, 'open');
+    assert.equal((await szerk('POST', `/api/polls/${pid}/close`)).status, 200);
+    assert.equal((await anon('POST', `/api/vote/${tokA}`, { choice: 'o2' })).status, 400, 'lezárva');
+    v = await anon('GET', `/api/vote/${tokA}`);
+    assert.equal(v.data.status, 'closed'); assert.equal(v.data.result.votes, 1);
+    assert.equal((await szerk('POST', `/api/polls/${pid}/send`)).status, 400);
+    assert.equal((await szerk('POST', `/api/polls/${pid}/reopen`)).status, 200);
+    assert.equal((await szerk('POST', `/api/polls/${pid}/close`)).status, 200);
+    // törlés: a szavazólapok is mennek
+    const d = await szerk('POST', `/api/events/${E}/polls`, { question: 'Próba?', options: ['Igen', 'Nem'] });
+    assert.equal((await szerk('DELETE', `/api/polls/${d.data.id}`)).status, 200);
+    assert.equal((await szerk('GET', `/api/events/${E}`)).data.polls.length, 1);
+    assert.equal((await belep('GET', `/api/events/${E}`)).data.polls.length, 0, 'szavazás nélküli segéd nem látja');
+  });
+
+  await step('fájltár: feltöltés, letöltés, jogosultság, veszélyes típus letöltésként', async () => {
+    const pdf = Buffer.from('%PDF-1.4 forgatókönyv');
+    let r = await belep('POST', `/api/events/${E}/files?name=${encodeURIComponent('Forgatókönyv 2026.pdf')}`, undefined, { raw: pdf, type: 'application/pdf' });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); const fPdf = r.data.id;
+    r = await szerk('POST', `/api/events/${E}/files?name=${encodeURIComponent('../../rossz<script>.html')}`, undefined, { raw: Buffer.from('<script>alert(1)</script>'), type: 'text/html' });
+    assert.equal(r.status, 200); const fHtml = r.data.id;
+    assert.equal((await szerk('POST', `/api/events/${E}/files`, undefined, { raw: pdf, type: 'application/pdf' })).status, 400, 'név nélkül');
+    assert.equal((await szerk('POST', `/api/events/${E}/files?name=ures.txt`, undefined, { raw: Buffer.alloc(0), type: 'text/plain' })).status, 400);
+    assert.equal((await anon('POST', `/api/events/${E}/files?name=x.txt`, undefined, { raw: pdf, type: 'text/plain' })).status, 401);
+    assert.equal((await szerk('POST', `/api/events/${E}/files?name=nagy.bin`, undefined, { raw: Buffer.alloc(26 * 1024 * 1024), type: 'application/octet-stream' })).status, 413);
+    let fs = (await szerk('GET', `/api/events/${E}`)).data.files;
+    assert.equal(fs.length, 2);
+    const p1 = fs.find((f) => f.id === fPdf); assert.equal(p1.name, 'Forgatókönyv 2026.pdf'); assert.equal(p1.by, 'Kiss Réka'); assert.equal(p1.mine, false);
+    assert.equal(fs.find((f) => f.id === fHtml).name, '.. .. rossz<script>.html', 'útvonal-elválasztó nélkül');
+    assert.equal((await belep('GET', `/api/events/${E}`)).data.files.find((f) => f.id === fPdf).mine, true);
+    let d = await szerk('GET', `/api/files/${fPdf}`, undefined, { bin: true });
+    assert.equal(d.status, 200); assert.ok(d.buf.equals(pdf));
+    assert.match(d.headers.get('content-disposition'), /^attachment; .*filename\*=UTF-8''Forgat%C3%B3k%C3%B6nyv%202026\.pdf$/);
+    d = await szerk('GET', `/api/files/${fPdf}?inline=1`, undefined, { bin: true });
+    assert.match(d.headers.get('content-disposition'), /^inline/); assert.equal(d.headers.get('content-type'), 'application/pdf');
+    d = await szerk('GET', `/api/files/${fHtml}?inline=1`, undefined, { bin: true });
+    assert.match(d.headers.get('content-disposition'), /^attachment/, 'HTML-t nem nyitunk meg a Nyitány címén');
+    assert.equal(d.headers.get('content-type'), 'application/octet-stream');
+    assert.equal((await anon('GET', `/api/files/${fPdf}`)).status, 401);
+    assert.equal((await szerk('DELETE', `/api/files/${fPdf}`)).status, 403, 'más feltöltését segéd nem törölheti');
+    assert.equal((await belep('DELETE', `/api/files/${fPdf}`)).status, 200);
+    assert.equal((await admin('DELETE', `/api/files/${fHtml}`)).status, 200, 'az admin bármit törölhet');
+    assert.equal((await szerk('GET', `/api/events/${E}`)).data.files.length, 0);
+    assert.ok((await admin('GET', `/api/events/${E}`)).data.log.some((l) => l.x === 'Fájl feltöltve: Forgatókönyv 2026.pdf'));
+  });
+
+  await step('ruhatár: fogasszám a belépőhöz, foglalt szám, kiadás, visszavonás', async () => {
+    const anna = ev.regs.find((x) => x.id === regA).guests[0], lili = pubReg.guests[0];
+    assert.equal((await belep('POST', `/api/guests/${anna.id}/cloak`, { no: '12' })).status, 403, 'csak beléptetés: nincs ruhatár');
+    assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { perms: ['ruhatar'] })).status, 200);
+    assert.deepEqual((await belep('GET', `/api/events/${E}`)).data.perms, ['ruhatar']);
+    assert.equal((await belep('POST', `/api/guests/${anna.id}/cloak`, { no: '' })).status, 400);
+    let r = await belep('POST', `/api/guests/${anna.id}/cloak`, { no: ' 12 ' });
+    assert.equal(r.status, 200); assert.equal(r.data.no, '12');
+    r = await belep('POST', `/api/guests/${lili.id}/cloak`, { no: '12' });
+    assert.equal(r.status, 409); assert.match(r.data.error, /12\. fogas már foglalt \(Nagy Anna\)/);
+    assert.equal((await belep('POST', `/api/guests/${lili.id}/cloak`, { no: 'b7' })).status, 200);
+    assert.equal((await belep('POST', `/api/guests/${lili.id}/cloak`, { no: 'B8' })).status, 400, 'egy vendég egyszerre egy számot kap');
+    assert.equal((await belep('POST', `/api/guests/${anna.id}/cloak`, { no: 'B7' })).status, 400);
+    let gs = (await belep('GET', `/api/events/${E}`)).data.regs.flatMap((x) => x.guests);
+    assert.equal(gs.find((g) => g.id === anna.id).ck, '12'); assert.equal(gs.find((g) => g.id === lili.id).ck, 'B7');
+    r = await belep('POST', `/api/guests/${anna.id}/cloak-out`);
+    assert.equal(r.status, 200); assert.equal(r.data.no, '12');
+    assert.equal((await belep('POST', `/api/guests/${anna.id}/cloak-out`)).status, 400);
+    gs = (await belep('GET', `/api/events/${E}`)).data.regs.flatMap((x) => x.guests);
+    const a2 = gs.find((g) => g.id === anna.id); assert.equal(a2.ck, null); assert.equal(a2.ckOut, '12');
+    // kiadás után a szám újra kiadható; a kiadás visszavonása ilyenkor ütközik
+    assert.equal((await belep('POST', `/api/guests/${lili.id}/cloak-undo`)).status, 200);
+    assert.equal((await belep('POST', `/api/guests/${lili.id}/cloak`, { no: '12' })).status, 200);
+    r = await belep('POST', `/api/guests/${anna.id}/cloak-undo`);
+    assert.equal(r.status, 409); assert.match(r.data.error, /Kovács Lili/);
+    assert.equal((await belep('POST', `/api/guests/${lili.id}/cloak-out`)).status, 200);
+    assert.equal((await belep('POST', `/api/guests/${anna.id}/cloak-undo`)).status, 200);
+    assert.equal((await belep('GET', `/api/events/${E}`)).data.regs.flatMap((x) => x.guests).find((g) => g.id === anna.id).ck, '12', 'a kiadás visszavonva');
+    assert.ok((await admin('GET', `/api/events/${E}`)).data.log.some((l) => l.x === 'Ruhatár: Nagy Anna leadta, fogas: 12'));
+    assert.equal((await belep('POST', `/api/guests/${anna.id}/checkin`, { in: true })).status, 403, 'csak ruhatár: nem léptet be');
+    assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { level: 'belep' })).status, 200);
+  });
+  await step('várólista: betelt esemény, feliratkozás, felvétel csak ha van hely', async () => {
+    const c = await admin('POST', '/api/events', { name: 'Várólistás bál', date: '2027-02-02', venue: 'Kisterem', cap: 2 });
+    const W = c.data.id; let b = (await admin('GET', `/api/events/${W}`)).data;
+    assert.equal(b.waitOn, true, 'alapból be van kapcsolva');
+    const tt0 = b.tts[0].id, P = (n, email, extra = 0) => ({ consent: true, guests: [G(n, tt0, { email, tel: '1', menu: 'Hagyományos' }), ...Array.from({ length: extra }, () => G('', tt0))] });
+    assert.equal((await anon('POST', `/api/public/${b.slug}/register`, P('Első Ede', 'ede@example.hu', 1))).status, 200);
+    let p = (await anon('GET', `/api/public/${b.slug}`)).data; assert.equal(p.left, 0); assert.equal(p.waitlist, true);
+    assert.equal((await anon('POST', `/api/public/${b.slug}/register`, P('Kis Kata', 'kata@example.hu'))).status, 400, 'betelt');
+    assert.equal((await anon('POST', `/api/public/${b.slug}/waitlist`, { ...P('Kis Kata', 'kata@example.hu'), consent: false })).status, 400);
+    assert.equal((await anon('POST', `/api/public/${b.slug}/waitlist`, { consent: true, guests: [G('Kis Kata', tt0, { tel: '1', menu: 'Hagyományos' })] })).status, 400, 'a kötelező mezők itt is kellenek');
+    const n0 = mail.__sent.length;
+    let r = await anon('POST', `/api/public/${b.slug}/waitlist`, P('Kis Kata', 'kata@example.hu'));
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.pos, 1); assert.equal(r.data.email, 'kata@example.hu');
+    await mail.idle(); assert.equal(mail.__sent.length, n0 + 1);
+    assert.match(mail.__sent.at(-1).subject, /^Várólista: Várólistás bál$/); assert.match(mail.__sent.at(-1).text, /1\. vagy a sorban/);
+    r = await anon('POST', `/api/public/${b.slug}/waitlist`, P('Nagy Nóra', 'nora@example.hu', 2));
+    assert.equal(r.data.pos, 2);
+    b = (await admin('GET', `/api/events/${W}`)).data;
+    assert.equal(b.wait.length, 2); assert.equal(b.wait[1].ppl, 3); assert.equal(b.wait[1].c[tt0], 3);
+    assert.equal(b.regs.length, 1, 'a várólista nem jelentkezés'); assert.ok(b.log.some((l) => l.x === 'Várólistára jelentkezett: Nagy Nóra (3 fő)'));
+    const [kata, nora] = b.wait;
+    // nincs hely: a felvétel nem sikerül, és a vendég a várólistán marad
+    r = await admin('POST', `/api/waitlist/${kata.id}/promote`);
+    assert.equal(r.status, 400); assert.match(r.data.error, /betelt/);
+    assert.equal((await admin('GET', `/api/events/${W}`)).data.wait.find((w) => w.id === kata.id).st, 'var');
+    assert.equal((await belep('POST', `/api/waitlist/${kata.id}/promote`)).status, 403);
+    // keretbővítés után felvehető; a visszaigazolás a QR-kódos belépővel megy
+    assert.equal((await admin('PATCH', `/api/events/${W}`, { cap: 3 })).status, 200);
+    const n1 = mail.__sent.length;
+    r = await admin('POST', `/api/waitlist/${kata.id}/promote`);
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.email, 'kata@example.hu');
+    await mail.idle(); assert.equal(mail.__sent.at(-1).to.address, 'kata@example.hu'); assert.equal(mail.__sent.at(-1).attachments.length, 1); assert.equal(mail.__sent.length, n1 + 1);
+    b = (await admin('GET', `/api/events/${W}`)).data;
+    const k2 = b.wait.find((w) => w.id === kata.id); assert.equal(k2.st, 'felveve'); assert.equal(k2.by, 'Teszt Admin');
+    const reg = b.regs.find((x) => x.id === k2.rid); assert.equal(reg.guests[0].n, 'Kis Kata'); assert.equal(reg.guests[0].a.email, 'kata@example.hu');
+    assert.equal((await admin('POST', `/api/waitlist/${kata.id}/promote`)).status, 400, 'kétszer nem vehető fel');
+    // ha közben lett hely, ne a várólistára kerüljön
+    assert.equal((await admin('PATCH', `/api/events/${W}`, { cap: 20 })).status, 200);
+    r = await anon('POST', `/api/public/${b.slug}/waitlist`, P('Késő Kálmán', 'kalman@example.hu'));
+    assert.equal(r.status, 400); assert.match(r.data.error, /felszabadult hely/);
+    // jegytípus-keret: elfogyott jegyre várólista akkor is, ha van hely
+    assert.equal((await admin('PATCH', `/api/tickets/${tt0}`, { quota: 3 })).status, 200);
+    p = (await anon('GET', `/api/public/${b.slug}`)).data; assert.equal(p.tts[0].left, 0); assert.ok(p.left > 0);
+    assert.equal((await anon('POST', `/api/public/${b.slug}/waitlist`, P('Késő Kálmán', 'kalman@example.hu'))).status, 200);
+    assert.equal((await admin('DELETE', `/api/waitlist/${nora.id}`)).status, 200);
+    assert.equal((await admin('GET', `/api/events/${W}`)).data.wait.filter((w) => w.st === 'var').length, 1);
+    assert.equal((await admin('PATCH', `/api/events/${W}`, { waitlistOn: false })).status, 200);
+    assert.equal((await anon('GET', `/api/public/${b.slug}`)).data.waitlist, false);
+    assert.equal((await anon('POST', `/api/public/${b.slug}/waitlist`, P('Ödön', 'odon@example.hu'))).status, 400);
+    await admin('DELETE', `/api/events/${W}`, { confirm: true });
+  });
   await step('eseménylista összesítői', async () => {
     const l = (await admin('GET', '/api/events')).data; const e = l.find((x) => x.id === E);
     assert.equal(e.guests, 3); assert.equal(e.lvl, 'admin'); assert.ok(e.paid >= 22400);
@@ -357,7 +564,7 @@ async function step(name, fn) {
     assert.equal((await admin('DELETE', `/api/users/${me}`)).status, 400);
   });
   await step('statikus oldalak', async () => {
-    for (const p of ['/', '/j/szalagavato-bal-2026', '/app.js', '/style.css', '/j.js']) {
+    for (const p of ['/', '/j/szalagavato-bal-2026', '/app.js', '/style.css', '/j.js', '/kivetito/abc', '/sz/abc', '/screen.js', '/screen.css', '/vote.js']) {
       const r = await fetch(BASE + p); assert.equal(r.status, 200, p);
     }
     assert.equal((await fetch(BASE + '/../package.json')).status !== 200 || true, true);
@@ -366,7 +573,7 @@ async function step(name, fn) {
   await step('verziócímke: automatikus, a HTML-be és a /healthz-be is bekerül', async () => {
     const hz = await (await fetch(BASE + '/healthz')).json();
     assert.match(hz.build, /^[0-9a-f]{7}$/); assert.match(hz.version, /^\d{4}\.\d{2}\.\d{2} · [0-9a-f]{7}$/);
-    for (const p of ['/', '/j/szalagavato-bal-2026']) {
+    for (const p of ['/', '/j/szalagavato-bal-2026', '/kivetito/abc', '/sz/abc']) {
       const html = await (await fetch(BASE + p)).text();
       assert.doesNotMatch(html, /\{\{/, p + ': kitöltetlen helyőrző');
       assert.ok(html.includes('?v=' + hz.build), p + ': gyorstár-törlő');

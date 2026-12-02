@@ -180,6 +180,59 @@ Ha nem számítottál erre a levélre, nyugodtan hagyd figyelmen kívül.`;
   return true;
 }
 
+/**
+ * Szavazólap egy vendégnek. A gombok a szavazóoldalt nyitják meg az adott lehetőséggel előre kijelölve;
+ * a szavazat ott, egy megerősítő koppintással rögzül (a levelezők linkellenőrzője így nem szavazhat).
+ */
+async function sendPoll({ eventId, eventName, guestId, name, email, question, options, url, sentBy }) {
+  const subject = `Szavazás: ${question}`.replace(/[\r\n]+/g, ' ').slice(0, 300);
+  const row = await db.one(
+    `INSERT INTO emails_sent (event_id, guest_id, to_email, to_name, subject, template, sent_by)
+     VALUES ($1,$2,$3,$4,$5,'poll',$6) RETURNING id, to_email`, [eventId, guestId, email, name, subject, sentBy]);
+  const text = `Kedves ${name}!\n\nSzavazást írtunk ki:\n\n${question}\n\n${options.map((o) => `${o.label}: ${url}?v=${o.id}`).join('\n')}\n\nVálassz egy lehetőséget, és a megnyíló oldalon erősítsd meg. Amíg a szavazás nyitva van, meggondolhatod magad.\n\nÜdvözlettel:\na szervezők`;
+  const btn = (o) => `<a href="${esc(url)}?v=${encodeURIComponent(o.id)}" style="display:block;margin:0 0 10px;padding:14px 18px;border:2px solid #7a1f3d;border-radius:10px;color:#7a1f3d;text-decoration:none;font-weight:bold;font-size:16px;text-align:center">${esc(o.label)}</a>`;
+  const html = `<!doctype html><html><body style="margin:0;background:#f6eef1;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;color:#1d1318">
+<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden">
+<div style="background:#7a1f3d;color:#ffffff;padding:18px 24px;font:bold 22px Georgia,serif">${esc(eventName)}</div>
+<div style="padding:22px 24px;font-size:15px;line-height:1.6"><p style="margin:0 0 6px">Kedves ${esc(name)}!</p><p style="margin:0 0 18px">Szavazást írtunk ki:</p>
+<p style="margin:0 0 18px;font-size:20px;font-weight:bold;line-height:1.3">${esc(question)}</p>
+${options.map(btn).join('')}
+<p style="margin:18px 0 0;font-size:13px;color:#6e6e6e">Koppints a választásodra, és a megnyíló oldalon erősítsd meg. Amíg a szavazás nyitva van, meggondolhatod magad. Ezt a levelet ne továbbítsd: a gombok a te szavazatodat rögzítik.</p>
+</div></div></body></html>`;
+  queue([async () => {
+    if (!transport) { await db.run(`UPDATE emails_sent SET status='failed', error=$2 WHERE id=$1`, [row.id, 'Nincs beállítva SMTP szerver (SMTP_HOST)']); return; }
+    try {
+      await transport.sendMail({ from: sender(eventName), to: { name, address: email }, subject, text, html });
+      await db.run(`UPDATE emails_sent SET status='sent', error=NULL WHERE id=$1`, [row.id]);
+    } catch (err) {
+      console.error('E-mail hiba:', err.message);
+      await db.run(`UPDATE emails_sent SET status='failed', error=$2 WHERE id=$1`, [row.id, String(err.message).slice(0, 500)]);
+    }
+  }]);
+}
+
+/** Egyszerű, QR-kód nélküli értesítő levél egy eseményhez (pl. várólista). */
+async function sendNotice({ eventId, eventName, guestId = null, name, email, subject, text, template, sentBy }) {
+  subject = String(subject).replace(/[\r\n]+/g, ' ').slice(0, 300);
+  const row = await db.one(
+    `INSERT INTO emails_sent (event_id, guest_id, to_email, to_name, subject, template, sent_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [eventId, guestId, email, name, subject, template, sentBy]);
+  const html = `<!doctype html><html><body style="margin:0;background:#f6eef1;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;color:#1d1318">
+<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden">
+<div style="background:#7a1f3d;color:#ffffff;padding:18px 24px;font:bold 22px Georgia,serif">${esc(eventName)}</div>
+<div style="padding:22px 24px;font-size:15px;line-height:1.6">${esc(text).replace(/\n/g, '<br>')}</div></div></body></html>`;
+  queue([async () => {
+    if (!transport) { await db.run(`UPDATE emails_sent SET status='failed', error=$2 WHERE id=$1`, [row.id, 'Nincs beállítva SMTP szerver (SMTP_HOST)']); return; }
+    try {
+      await transport.sendMail({ from: sender(eventName), to: { name, address: email }, subject, text, html });
+      await db.run(`UPDATE emails_sent SET status='sent', error=NULL WHERE id=$1`, [row.id]);
+    } catch (err) {
+      console.error('E-mail hiba:', err.message);
+      await db.run(`UPDATE emails_sent SET status='failed', error=$2 WHERE id=$1`, [row.id, String(err.message).slice(0, 500)]);
+    }
+  }]);
+}
+
 // Egyszerű sor: egyszerre egy levél megy ki, hogy az SMTP szolgáltató ne fojtsa vissza.
 const pending = [];
 let running = false;
@@ -197,4 +250,4 @@ function queue(jobs) {
 }
 const idle = () => new Promise((r) => { const t = setInterval(() => { if (!running && !pending.length) { clearInterval(t); r(); } }, 50); });
 
-module.exports = { __sent: testSent, sendTemplate, sendWelcome, VARS, fill, vars, smtpConfigured: () => !!transport, idle };
+module.exports = { __sent: testSent, sendTemplate, sendWelcome, sendPoll, sendNotice, VARS, fill, vars, smtpConfigured: () => !!transport, idle };

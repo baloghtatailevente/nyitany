@@ -2,14 +2,15 @@
 const db = require('./db');
 const mail = require('./mail');
 const D = require('./defaults');
+const crypto = require('crypto');
 const { HttpError, bad, slugify, randomCode, hashPassword, verifyPassword, isoDate, ms, str, int, isEmail, ft } = require('./util');
 
 const METHODS = ['Készpénz', 'Átutalás', 'Bankkártya'];
 const routes = [];
-/** Útvonal: auth = 'user' (bejelentkezett), 'admin', vagy 'public'. */
-function R(method, pattern, auth, handler) {
+/** Útvonal: auth = 'user' (bejelentkezett), 'admin', vagy 'public'. opts.raw: nyers törzs (fájl), legfeljebb ennyi bájt. */
+function R(method, pattern, auth, handler, opts = {}) {
   const re = new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$');
-  routes.push({ method, re, auth, handler });
+  routes.push({ method, re, auth, handler, raw: opts.raw || 0 });
 }
 
 const forbidden = () => new HttpError(403, 'Ehhez nincs jogosultságod.');
@@ -20,15 +21,16 @@ const id = (v, name = 'azonosító') => int(v, name, { min: 1, max: 2147483647 }
  * Területek, amelyekhez egy segéd eseményenként hozzáférhet. Az adminisztrátor mindenhez hozzáfér,
  * a Beállítások lap pedig csak az övé.
  */
-const AREAS = ['attekintes', 'jel', 'fiz', 'ules', 'belep', 'email', 'naplo'];
+const AREAS = ['attekintes', 'jel', 'fiz', 'ules', 'belep', 'ruhatar', 'kivetito', 'szavazas', 'email', 'naplo'];
+const AREA_NAMES = { attekintes: 'áttekintés', jel: 'jelentkezések', fiz: 'befizetések', ules: 'ülésrend', belep: 'beléptetés', ruhatar: 'ruhatár', kivetito: 'kivetítő', szavazas: 'szavazás', email: 'e-mail', naplo: 'napló' };
 const cleanPerms = (v) => (Array.isArray(v) ? AREAS.filter((a) => v.includes(a)) : []);
 // a régi level oszlop is kitöltve marad (a NOT NULL és a CHECK miatt)
 const levelFor = (perms) => (perms.length === 1 && perms[0] === 'belep' ? 'belep' : 'szerk');
 
 async function accessOf(user, eventId) {
-  if (user.role === 'admin') return { lvl: 'admin', perms: AREAS };
+  if (user.role === 'admin') return { lvl: 'admin', perms: AREAS, uid: user.id };
   const r = await db.one('SELECT perms FROM event_staff WHERE event_id=$1 AND user_id=$2', [eventId, user.id]);
-  return r ? { lvl: 'staff', perms: cleanPerms(r.perms) } : null;
+  return r ? { lvl: 'staff', perms: cleanPerms(r.perms), uid: user.id } : null;
 }
 /** kind: 'any' (bármely hozzárendelt), 'admin', egy terület (pl. 'jel'), vagy területek tömbje (bármelyik elég). */
 async function need(user, eventId, kind) {
@@ -41,7 +43,7 @@ async function need(user, eventId, kind) {
   return acc;
 }
 async function eventOf(table, rowId) {
-  const allowed = { ticket_types: 1, seat_tables: 1, registrations: 1, guests: 1 };
+  const allowed = { ticket_types: 1, seat_tables: 1, registrations: 1, guests: 1, polls: 1, event_files: 1, waitlist: 1 };
   if (!allowed[table]) throw new Error('bad table');
   const r = await db.one(`SELECT event_id FROM ${table} WHERE id=$1`, [rowId]);
   if (!r) throw notFound('elem');
@@ -178,6 +180,7 @@ function eventInput(b, partial) {
   if (!partial || has('venue')) o.venue = str(b.venue, 'helyszín', { min: 1, max: 200 });
   if (has('cap')) o.capacity = int(b.cap, 'létszámkeret', { min: 1, max: 100000 });
   if (has('open')) o.is_open = !!b.open;
+  if (has('waitlistOn')) o.waitlist_on = !!b.waitlistOn;
   if (has('gdprText')) o.gdpr_text = str(b.gdprText, 'hozzájárulás szövege', { min: 1, max: 1000 });
   if (has('gdprDays')) o.gdpr_days = int(b.gdprDays, 'törlési idő', { min: 1, max: 3650 });
   if (has('supportOn')) o.support_on = !!b.supportOn;
@@ -204,7 +207,7 @@ R('POST', '/api/events', 'admin', async (ctx) => {
        VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, 'Hozzájárulok, hogy a szervezők a megadott adataimat az esemény lebonyolításához kezeljék.'),COALESCE($8,30),$9,$10,$11,$12) RETURNING id`,
       [o.name, slug, o.event_date, o.event_time || '', o.venue, o.capacity, src ? src.gdpr_text : null, src ? src.gdpr_days : null, m.confirm_subject, m.confirm_body, m.pre_subject, m.pre_body]);
     if (src) {
-      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items)]);
+      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on]);
       await t.run('INSERT INTO ticket_types (event_id, name, price, quota, sort) SELECT $1, name, price, quota, sort FROM ticket_types WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO form_fields (event_id, key, label, type, required, who, options, locked, sort) SELECT $1, key, label, type, required, who, options, locked, sort FROM form_fields WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO seat_tables (event_id, name, shape, seats, x, y) SELECT $1, name, shape, seats, x, y FROM seat_tables WHERE event_id=$2 ORDER BY id', [e.id, src.id]);
@@ -233,7 +236,7 @@ R('PATCH', '/api/events/:eid', 'admin', async (ctx) => {
   if (!keys.length) return { ok: true };
   if (o.capacity !== undefined && o.capacity < await activeCount(db, eid)) throw bad('A létszámkeret nem lehet kevesebb a már jelentkezett vendégeknél.');
   await db.run(`UPDATE events SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(', ')} WHERE id=$1`, [eid, ...keys.map((k) => o[k])]);
-  const what = keys.some((k) => k.startsWith('support_')) ? `Támogatói jegy: ${o.support_on === false ? 'kikapcsolva' : o.support_on ? 'bekapcsolva' : 'módosítva'}` : keys.some((k) => k.startsWith('mail_')) ? 'E-mail sablon módosítva' : keys.some((k) => k.startsWith('gdpr')) ? 'Adatvédelmi beállítás módosítva' : 'Alapadatok módosítva';
+  const what = keys.some((k) => k.startsWith('support_')) ? `Támogatói jegy: ${o.support_on === false ? 'kikapcsolva' : o.support_on ? 'bekapcsolva' : 'módosítva'}` : keys.some((k) => k.startsWith('mail_')) ? 'E-mail sablon módosítva' : keys.some((k) => k.startsWith('gdpr')) ? 'Adatvédelmi beállítás módosítva' : keys.includes('waitlist_on') ? `Várólista ${o.waitlist_on ? 'bekapcsolva' : 'kikapcsolva'}` : 'Alapadatok módosítva';
   await log(db, eid, ctx.user.name, what);
   return { ok: true };
 });
@@ -249,7 +252,7 @@ R('DELETE', '/api/events/:eid', 'admin', async (ctx) => {
 async function bundle(eid, acc) {
   const can = (...a) => a.some((k) => acc.perms.includes(k));
   const e = await db.one('SELECT * FROM events WHERE id=$1', [eid]);
-  const [staff, tts, fields, tables, regs, guests, pays, logRows, sent] = await Promise.all([
+  const [staff, tts, fields, tables, regs, guests, pays, logRows, sent, files, polls, wait] = await Promise.all([
     db.q('SELECT user_id, perms FROM event_staff WHERE event_id=$1', [eid]),
     db.q('SELECT id, name, price, quota FROM ticket_types WHERE event_id=$1 ORDER BY sort, id', [eid]),
     db.q('SELECT * FROM form_fields WHERE event_id=$1 ORDER BY sort, key', [eid]),
@@ -259,6 +262,9 @@ async function bundle(eid, acc) {
     db.q('SELECT p.* FROM payments p JOIN registrations r ON r.id=p.registration_id WHERE r.event_id=$1 ORDER BY p.created_at', [eid]),
     db.q('SELECT user_name, text, created_at FROM audit_log WHERE event_id=$1 ORDER BY created_at DESC, id DESC LIMIT 500', [eid]),
     db.q('SELECT * FROM emails_sent WHERE event_id=$1 ORDER BY created_at DESC, id DESC LIMIT 300', [eid]),
+    db.q('SELECT id, name, mime, size, uploaded_by, uploader_id, created_at FROM event_files WHERE event_id=$1 ORDER BY created_at DESC, id DESC', [eid]),
+    can('szavazas') ? pollList(eid) : [],
+    can('jel') ? db.q('SELECT * FROM waitlist WHERE event_id=$1 ORDER BY created_at, id', [eid]) : [],
   ]);
   // a vendégek megadott adatai (e-mail, telefon, válaszok) csak annak járnak, aki a jelentkezésekkel vagy levelekkel dolgozik
   const personal = can('jel', 'fiz', 'email');
@@ -266,7 +272,12 @@ async function bundle(eid, acc) {
     id: String(e.id), name: e.name, slug: e.slug, date: isoDate(e.event_date), time: e.event_time, venue: e.venue, cap: e.capacity,
     support: { on: e.support_on, name: e.support_name, price: Number(e.support_price) },
     room: { items: e.room_items || null, ver: Number(e.room_ver) },
-    open: e.is_open, anon: e.anonymized, lvl: acc.lvl, perms: acc.perms, smtp: mail.smtpConfigured(),
+    screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme } : null,
+    files: files.map((f) => ({ id: String(f.id), name: f.name, mime: f.mime, size: Number(f.size), by: f.uploaded_by, mine: acc.lvl === 'admin' || f.uploader_id === acc.uid, t: ms(f.created_at) })),
+    polls,
+    open: e.is_open, waitOn: e.waitlist_on, anon: e.anonymized,
+    // várólista: a jelentkezések kezelője látja (a vendégek adataival együtt)
+    wait: wait.map((w) => ({ id: String(w.id), n: w.name, email: w.email, a: w.answers || {}, c: w.tickets || {}, ppl: Number(w.people), st: w.status, rid: w.reg_id ? String(w.reg_id) : null, t: ms(w.created_at), doneT: ms(w.done_at), by: w.done_by })), lvl: acc.lvl, perms: acc.perms, smtp: mail.smtpConfigured(),
     gdpr: { text: e.gdpr_text, days: e.gdpr_days },
     mails: { confirm: { subject: e.mail_confirm_subject, body: e.mail_confirm_body }, pre: { subject: e.mail_pre_subject, body: e.mail_pre_body } },
     staff: acc.lvl === 'admin' ? staff.map((s) => ({ u: String(s.user_id), p: cleanPerms(s.perms) })) : [],
@@ -275,7 +286,8 @@ async function bundle(eid, acc) {
     tables: tables.map((t) => ({ id: String(t.id), name: t.name, shape: t.shape, seats: Number(t.seats), x: Number(t.x), y: Number(t.y) })),
     regs: regs.map((r) => ({
       id: String(r.id), code: r.code, t: ms(r.created_at), consent: r.consent, cancelled: r.cancelled, source: r.source, sup: Number(r.support_qty),
-      guests: guests.filter((g) => g.registration_id === r.id).map((g) => ({ id: String(g.id), code: g.code, n: g.name, t: String(g.ticket_type_id), a: personal ? g.answers || {} : {}, tb: g.table_id ? String(g.table_id) : null, in: !!g.checked_in_at, inT: ms(g.checked_in_at) })),
+      guests: guests.filter((g) => g.registration_id === r.id).map((g) => ({ id: String(g.id), code: g.code, n: g.name, t: String(g.ticket_type_id), a: personal ? g.answers || {} : {}, tb: g.table_id ? String(g.table_id) : null, in: !!g.checked_in_at, inT: ms(g.checked_in_at),
+        ck: g.cloak_no && !g.cloak_out_at ? g.cloak_no : null, ckT: ms(g.cloak_in_at), ckOut: g.cloak_no && g.cloak_out_at ? g.cloak_no : null, ckOutT: ms(g.cloak_out_at) })),
       payments: pays.filter((p) => p.registration_id === r.id).map((p) => ({ id: String(p.id), amount: Number(p.amount), method: p.method, by: p.recorded_by, t: ms(p.created_at) })),
     })),
     log: !can('naplo', 'attekintes') ? [] : logRows.map((l) => ({ t: ms(l.created_at), u: l.user_name, x: l.text })),
@@ -384,8 +396,7 @@ R('PUT', '/api/events/:eid/staff/:uid', 'admin', async (ctx) => {
     await db.run(`INSERT INTO event_staff (event_id, user_id, level, perms) VALUES ($1,$2,$3,$4)
       ON CONFLICT (event_id, user_id) DO UPDATE SET level=EXCLUDED.level, perms=EXCLUDED.perms`, [eid, uid, levelFor(perms), perms]);
   } else await db.run('DELETE FROM event_staff WHERE event_id=$1 AND user_id=$2', [eid, uid]);
-  const names = { attekintes: 'áttekintés', jel: 'jelentkezések', fiz: 'befizetések', ules: 'ülésrend', belep: 'beléptetés', email: 'e-mail', naplo: 'napló' };
-  await log(db, eid, ctx.user.name, perms.length ? `${u.name} ${was ? 'hozzáférése módosítva' : 'hozzáadva'}: ${perms.map((p) => names[p]).join(', ')}` : `${u.name}: eltávolítva az eseményről`);
+  await log(db, eid, ctx.user.name, perms.length ? `${u.name} ${was ? 'hozzáférése módosítva' : 'hozzáadva'}: ${perms.map((p) => AREA_NAMES[p]).join(', ')}` : `${u.name}: eltávolítva az eseményről`);
   return { ok: true };
 });
 
@@ -877,6 +888,8 @@ async function anonymize(eid, who) {
       if (g.name) await t.run('UPDATE audit_log SET text=replace(text, $2, $3) WHERE event_id=$1', [eid, g.name, nn]);
     }
     await t.run('DELETE FROM emails_sent WHERE event_id=$1', [eid]);
+    await t.run('DELETE FROM waitlist WHERE event_id=$1', [eid]);
+    await t.run(`UPDATE poll_ballots SET email='' WHERE poll_id IN (SELECT id FROM polls WHERE event_id=$1)`, [eid]);
     await t.run('UPDATE events SET anonymized=true, is_open=false WHERE id=$1', [eid]);
     await log(t, eid, who, 'Személyes adatok anonimizálva');
   });
@@ -909,7 +922,7 @@ R('GET', '/api/public/:slug', 'public', async (ctx) => {
   return {
     name: e.name, date: isoDate(e.event_date), time: e.event_time, venue: e.venue,
     support: e.support_on ? { name: e.support_name, price: Number(e.support_price) } : null,
-    open: e.is_open && !e.anonymized, left: Math.max(0, e.capacity - (await activeCount(db, e.id))), gdprText: e.gdpr_text,
+    open: e.is_open && !e.anonymized, waitlist: e.waitlist_on, left: Math.max(0, e.capacity - (await activeCount(db, e.id))), gdprText: e.gdpr_text,
     tts: tts.map((t) => ({ id: String(t.id), name: t.name, price: Number(t.price), left: t.quota == null ? null : Math.max(0, Number(t.quota) - Number(t.sold)) })),
     fields: fields.map((f) => ({ id: f.key, label: f.label, type: f.type, req: f.required, who: f.who, opts: f.options || [] })),
   };
@@ -919,6 +932,376 @@ R('POST', '/api/public/:slug/register', 'public', async (ctx) => {
   const e = await publicEvent(ctx.params.slug);
   const r = await createRegistration(e.id, { guests: ctx.body.guests, supportQty: ctx.body.supportQty, consent: ctx.body.consent === true }, 'Jelentkezési oldal', 'public');
   return { ok: true, email: r.email };
+});
+
+// ---------------------------------------------------------------- kivetítő
+// A tévé/kivetítő bejelentkezés nélkül, egy titkos linkkel nyitja meg az oldalt. A link csak
+// a terem rajzát, az asztalneveket és az épp beléptetett vendégek nevét adja ki; újragenerálható.
+const newToken = () => crypto.randomBytes(18).toString('base64url');
+const SCREEN_THEMES = ['ejfel', 'naplemente', 'smaragd', 'pezsgo', 'jeg', 'rozsa', 'bordo'];
+R('POST', '/api/events/:eid/screen/token', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'kivetito');
+  const had = await db.one('SELECT screen_token FROM events WHERE id=$1', [eid]);
+  const token = newToken();
+  await db.run('UPDATE events SET screen_token=$2 WHERE id=$1', [eid, token]);
+  await log(db, eid, ctx.user.name, had.screen_token ? 'Kivetítő link újragenerálva (a régi link megszűnt)' : 'Kivetítő link létrehozva');
+  return { token };
+});
+R('PATCH', '/api/events/:eid/screen', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'kivetito');
+  const b = ctx.body;
+  if (b.msgs !== undefined) {
+    if (!Array.isArray(b.msgs) || b.msgs.length > 30) throw bad('Legfeljebb 30 üzenet lehet.');
+    const msgs = b.msgs.map((m) => str(m, 'üzenet', { max: 160 })).filter(Boolean);
+    await db.run('UPDATE events SET screen_msgs=$2::jsonb WHERE id=$1', [eid, JSON.stringify(msgs)]);
+  }
+  if (b.names !== undefined) await db.run('UPDATE events SET screen_names=$2 WHERE id=$1', [eid, !!b.names]);
+  if (b.theme !== undefined) {
+    if (!SCREEN_THEMES.includes(b.theme)) throw bad('Ismeretlen színkombó.');
+    await db.run('UPDATE events SET screen_theme=$2 WHERE id=$1', [eid, b.theme]);
+  }
+  await log(db, eid, ctx.user.name, 'Kivetítő beállításai módosítva');
+  return { ok: true };
+});
+/** Próbaüdvözlés: a kivetítők néhány másodpercig egy próbavendéget mutatnak. */
+R('POST', '/api/events/:eid/screen/ping', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'kivetito');
+  await db.run('UPDATE events SET screen_ping=now() WHERE id=$1', [eid]);
+  return { ok: true };
+});
+
+/** A szavazás eredménye lehetőségenként (nevek nélkül). */
+async function pollTally(pollId) {
+  const rows = await db.q('SELECT choice, COUNT(*)::int AS c FROM poll_ballots WHERE poll_id=$1 AND choice IS NOT NULL GROUP BY choice', [pollId]);
+  return Object.fromEntries(rows.map((r) => [r.choice, Number(r.c)]));
+}
+const pollPublic = (p, tally) => ({
+  q: p.question, status: p.status,
+  opts: (p.options || []).map((o) => ({ id: o.id, label: o.label, votes: tally[o.id] || 0 })),
+  votes: Object.values(tally).reduce((s, n) => s + n, 0),
+});
+
+R('GET', '/api/screen/:token', 'public', async (ctx) => {
+  ctx.limit('screen', 400, 60_000);
+  const tok = String(ctx.params.token).slice(0, 64);
+  const e = await db.one('SELECT * FROM events WHERE screen_token=$1', [tok]);
+  if (!e) throw notFound('kivetítő (a link megszűnt vagy hibás)');
+  const [tables, arrivals, cnt, poll] = await Promise.all([
+    db.q('SELECT id, name, shape, seats, x, y FROM seat_tables WHERE event_id=$1 ORDER BY id', [e.id]),
+    // csak a frissen érkezők: az offline beléptetés később szinkronizált, régi időpontú sorai nem villannak fel
+    db.q(`SELECT g.id, g.name, g.pos, g.table_id, g.checked_in_at, g.registration_id FROM guests g JOIN registrations r ON r.id=g.registration_id
+      WHERE g.event_id=$1 AND NOT r.cancelled AND g.checked_in_at > now() - interval '90 seconds' ORDER BY g.checked_in_at, g.id LIMIT 30`, [e.id]),
+    db.one(`SELECT COUNT(*)::int AS total, COUNT(g.checked_in_at)::int AS inn FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.event_id=$1 AND NOT r.cancelled`, [e.id]),
+    db.one(`SELECT * FROM polls WHERE event_id=$1 AND status <> 'draft' ORDER BY (status='open') DESC, created_at DESC LIMIT 1`, [e.id]),
+  ]);
+  const tName = (tid) => (tables.find((t) => t.id === tid) || {}).name || null;
+  const names = e.screen_names && !e.anonymized;
+  // r: a foglalás, b: ő a foglaló; az egy társaságba tartozókat a kivetítő egy üdvözlésben mutatja
+  const arr = arrivals.map((g) => ({ id: String(g.id), n: names ? g.name : null, tb: g.table_id ? String(g.table_id) : null, table: tName(g.table_id), t: ms(g.checked_in_at), r: String(g.registration_id), b: g.pos === 1 }));
+  if (e.screen_ping && Date.now() - ms(e.screen_ping) < 15_000) {
+    const t0 = tables[0];
+    arr.push({ id: 'proba-' + ms(e.screen_ping), n: names ? 'Próba Vendég' : null, tb: t0 ? String(t0.id) : null, table: t0 ? t0.name : null, t: ms(e.screen_ping), r: 'proba', test: true });
+  }
+  return {
+    name: e.name, date: isoDate(e.event_date), time: e.event_time, venue: e.venue,
+    msgs: e.screen_msgs || [], names, theme: e.screen_theme,
+    room: e.room_items || null,
+    tables: tables.map((t) => ({ id: String(t.id), name: t.name, shape: t.shape, seats: Number(t.seats), x: Number(t.x), y: Number(t.y) })),
+    arrivals: arr, inn: Number(cnt.inn), total: Number(cnt.total),
+    poll: poll ? pollPublic(poll, await pollTally(poll.id)) : null,
+    now: Date.now(),
+  };
+});
+
+// ---------------------------------------------------------------- szavazás
+// A szavazólap e-mailben megy ki, vendégenként egy titkos kóddal. A levélben lévő gomb csak
+// megnyitja a szavazóoldalt; a szavazat a megerősítő koppintással rögzül. Így a levelezőprogramok
+// linkellenőrzője (ami minden linket megnyit) nem tud helyettük szavazni.
+function cleanOptions(v) {
+  if (!Array.isArray(v)) throw bad('Hibás lehetőségek.');
+  const labels = v.map((o) => str(o, 'lehetőség', { max: 120 })).filter(Boolean);
+  if (labels.length < 2) throw bad('Legalább két lehetőség kell.');
+  if (labels.length > 12) throw bad('Legfeljebb 12 lehetőség lehet.');
+  if (new Set(labels.map((l) => l.toLowerCase())).size !== labels.length) throw bad('Két lehetőség nem lehet ugyanaz.');
+  return labels.map((label, i) => ({ id: 'o' + (i + 1), label }));
+}
+/** Akiknek még kimehet a szavazólap: van e-mail címük, nem mondták le, (ha kell) már bent vannak,
+    és erre a címre még nem ment szavazólap. Egy e-mail címre egy szavazat jut. */
+async function pollTargets(t, poll) {
+  const rows = await t.q(`SELECT g.id, g.name, g.answers->>'email' AS email FROM guests g JOIN registrations r ON r.id=g.registration_id
+    WHERE g.event_id=$1 AND NOT r.cancelled AND COALESCE(g.answers->>'email','') <> '' ${poll.audience === 'bent' ? 'AND g.checked_in_at IS NOT NULL' : ''}
+    ORDER BY g.checked_in_at NULLS LAST, g.id`, [poll.event_id]);
+  const had = new Set((await t.q('SELECT lower(email) AS e FROM poll_ballots WHERE poll_id=$1', [poll.id])).map((x) => x.e));
+  const out = [];
+  for (const g of rows) { const k = g.email.toLowerCase(); if (had.has(k)) continue; had.add(k); out.push(g); }
+  return out;
+}
+async function pollList(eid) {
+  const polls = await db.q('SELECT * FROM polls WHERE event_id=$1 ORDER BY created_at DESC, id DESC', [eid]);
+  const out = [];
+  for (const p of polls) {
+    const [tally, sent, waiting] = await Promise.all([
+      pollTally(p.id),
+      db.one('SELECT COUNT(*)::int AS c FROM poll_ballots WHERE poll_id=$1', [p.id]),
+      p.status === 'closed' ? [] : pollTargets(db, p),
+    ]);
+    out.push({ id: String(p.id), ...pollPublic(p, tally), audience: p.audience, by: p.created_by, t: ms(p.created_at), sent: Number(sent.c), waiting: waiting.length });
+  }
+  return out;
+}
+async function pollOf(ctx) {
+  const pid = id(ctx.params.pid);
+  const eid = await eventOf('polls', pid);
+  await need(ctx.user, eid, 'szavazas');
+  return { pid, eid, p: await db.one('SELECT * FROM polls WHERE id=$1', [pid]) };
+}
+R('POST', '/api/events/:eid/polls', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'szavazas');
+  const q = str(ctx.body.question, 'kérdés', { min: 1, max: 300 });
+  const opts = cleanOptions(ctx.body.options);
+  const audience = ctx.body.audience === 'mind' ? 'mind' : 'bent';
+  const p = await db.one('INSERT INTO polls (event_id, question, options, audience, created_by) VALUES ($1,$2,$3::jsonb,$4,$5) RETURNING id', [eid, q, JSON.stringify(opts), audience, ctx.user.name]);
+  await log(db, eid, ctx.user.name, `Új szavazás: ${q}`);
+  return { id: String(p.id) };
+});
+R('PATCH', '/api/polls/:pid', 'user', async (ctx) => {
+  const { pid, eid, p } = await pollOf(ctx);
+  const b = ctx.body;
+  const draft = p.status === 'draft';
+  if ((b.question !== undefined || b.options !== undefined) && !draft) throw bad('A kiküldött szavazás kérdése és lehetőségei már nem módosíthatók.');
+  const q = b.question !== undefined ? str(b.question, 'kérdés', { min: 1, max: 300 }) : p.question;
+  const opts = b.options !== undefined ? cleanOptions(b.options) : p.options;
+  const audience = b.audience !== undefined ? (b.audience === 'mind' ? 'mind' : 'bent') : p.audience;
+  await db.run('UPDATE polls SET question=$2, options=$3::jsonb, audience=$4 WHERE id=$1', [pid, q, JSON.stringify(opts), audience]);
+  await log(db, eid, ctx.user.name, `Szavazás módosítva: ${q}`);
+  return { ok: true };
+});
+R('DELETE', '/api/polls/:pid', 'user', async (ctx) => {
+  const { pid, eid, p } = await pollOf(ctx);
+  await db.run('DELETE FROM polls WHERE id=$1', [pid]);
+  await log(db, eid, ctx.user.name, `Szavazás törölve: ${p.question}`);
+  return { ok: true };
+});
+/** Kiküldés: akinek még nem ment szavazólap, most megkapja (később érkezőknek újra megnyomható). */
+R('POST', '/api/polls/:pid/send', 'user', async (ctx) => {
+  const { pid, eid, p } = await pollOf(ctx);
+  if (p.status === 'closed') throw bad('A lezárt szavazásra már nem lehet szavazólapot küldeni.');
+  const e = await db.one('SELECT name, anonymized FROM events WHERE id=$1', [eid]);
+  if (e.anonymized) throw bad('Ez az esemény már lezárult.');
+  const base = appUrl(ctx.req);
+  const made = await db.tx(async (t) => {
+    await t.q('SELECT pg_advisory_xact_lock($1, $2)', [eid, pid]);
+    const targets = await pollTargets(t, p);
+    const out = [];
+    for (const g of targets) {
+      const token = newToken();
+      await t.run('INSERT INTO poll_ballots (poll_id, guest_id, email, token) VALUES ($1,$2,$3,$4)', [pid, g.id, g.email.toLowerCase(), token]);
+      out.push({ ...g, token });
+    }
+    if (p.status === 'draft') await t.run(`UPDATE polls SET status='open' WHERE id=$1`, [pid]);
+    if (out.length) await log(t, eid, ctx.user.name, `Szavazólap kiküldve ${out.length} címzettnek: ${p.question}`);
+    return out;
+  });
+  for (const g of made) await mail.sendPoll({ eventId: eid, eventName: e.name, guestId: g.id, name: g.name, email: g.email, question: p.question, options: p.options, url: `${base}/sz/${g.token}`, sentBy: ctx.user.name });
+  return { queued: made.length, smtp: mail.smtpConfigured() };
+});
+R('POST', '/api/polls/:pid/close', 'user', async (ctx) => {
+  const { pid, eid, p } = await pollOf(ctx);
+  if (p.status !== 'open') throw bad('Csak nyitott szavazás zárható le.');
+  await db.run(`UPDATE polls SET status='closed' WHERE id=$1`, [pid]);
+  await log(db, eid, ctx.user.name, `Szavazás lezárva: ${p.question}`);
+  return { ok: true };
+});
+R('POST', '/api/polls/:pid/reopen', 'user', async (ctx) => {
+  const { pid, eid, p } = await pollOf(ctx);
+  if (p.status !== 'closed') throw bad('Csak lezárt szavazás nyitható újra.');
+  await db.run(`UPDATE polls SET status='open' WHERE id=$1`, [pid]);
+  await log(db, eid, ctx.user.name, `Szavazás újranyitva: ${p.question}`);
+  return { ok: true };
+});
+
+async function ballotOf(token) {
+  const b = await db.one(`SELECT b.*, p.question, p.options, p.status, p.event_id, e.name AS event_name, e.anonymized
+    FROM poll_ballots b JOIN polls p ON p.id=b.poll_id JOIN events e ON e.id=p.event_id WHERE b.token=$1`, [String(token).slice(0, 64)]);
+  if (!b) throw notFound('szavazólap (a link hibás, vagy a szavazást törölték)');
+  return b;
+}
+R('GET', '/api/vote/:token', 'public', async (ctx) => {
+  ctx.limit('vote', 60, 60_000);
+  const b = await ballotOf(ctx.params.token);
+  const res = { event: b.event_name, q: b.question, status: b.status, opts: (b.options || []).map((o) => ({ id: o.id, label: o.label })), choice: b.choice };
+  if (b.status === 'closed') res.result = pollPublic(b, await pollTally(b.poll_id));
+  return res;
+});
+R('POST', '/api/vote/:token', 'public', async (ctx) => {
+  ctx.limit('vote', 60, 60_000);
+  const b = await ballotOf(ctx.params.token);
+  if (b.status !== 'open' || b.anonymized) throw bad('Ez a szavazás már lezárult.');
+  const choice = str(ctx.body.choice, 'választás', { min: 1, max: 10 });
+  if (!(b.options || []).some((o) => o.id === choice)) throw bad('Ismeretlen lehetőség.');
+  // amíg nyitva van, meg lehet gondolni: a legutolsó választás számít
+  await db.run('UPDATE poll_ballots SET choice=$2, voted_at=now() WHERE id=$1', [b.id, choice]);
+  return { ok: true, choice };
+});
+
+// ---------------------------------------------------------------- fájltár
+// Közös fájlok az eseményhez: minden hozzárendelt szervező látja és tölthet fel.
+// Törölni a feltöltő és az adminisztrátor tud.
+const FILE_MAX = 25 * 1024 * 1024;
+const EVENT_FILES_MAX = 500 * 1024 * 1024;
+// a böngészőben megnyitható (nem letöltendő) típusok; minden más letöltésként megy ki,
+// hogy feltöltött HTML vagy SVG ne futhasson a Nyitány címén
+const INLINE = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain', 'audio/mpeg', 'audio/mp4', 'video/mp4']);
+const cleanName = (v) => String(v || '').replace(/[\u0000-\u001f\u007f/\\]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+R('POST', '/api/events/:eid/files', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'any');
+  const name = cleanName(ctx.query.get('name'));
+  if (!name) throw bad('Hiányzik a fájl neve.');
+  const buf = ctx.raw;
+  if (!buf || !buf.length) throw bad('Üres fájl.');
+  const mime = /^[\w.+-]+\/[\w.+-]+$/.test(String(ctx.req.headers['content-type'] || '')) ? String(ctx.req.headers['content-type']).toLowerCase() : 'application/octet-stream';
+  const used = Number((await db.one('SELECT COALESCE(SUM(size),0)::bigint AS s FROM event_files WHERE event_id=$1', [eid])).s);
+  if (used + buf.length > EVENT_FILES_MAX) throw bad('Betelt az esemény fájltára (500 MB). Törölj régi fájlokat.');
+  const f = await db.one('INSERT INTO event_files (event_id, name, mime, size, data, uploaded_by, uploader_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+    [eid, name, mime, buf.length, buf, ctx.user.name, ctx.user.id]);
+  await log(db, eid, ctx.user.name, `Fájl feltöltve: ${name}`);
+  return { id: String(f.id) };
+}, { raw: FILE_MAX });
+R('GET', '/api/files/:fid', 'user', async (ctx) => {
+  const fid = id(ctx.params.fid);
+  const eid = await eventOf('event_files', fid);
+  await need(ctx.user, eid, 'any');
+  const f = await db.one('SELECT name, mime, size, data FROM event_files WHERE id=$1', [fid]);
+  const inline = ctx.query.get('inline') === '1' && INLINE.has(f.mime);
+  const enc = encodeURIComponent(f.name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  const ascii = f.name.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/["\\]/g, '') || 'fajl';
+  ctx.res.writeHead(200, {
+    'Content-Type': inline ? f.mime : 'application/octet-stream',
+    'Content-Length': f.data.length,
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${enc}`,
+    'Cache-Control': 'private, no-store',
+    'Content-Security-Policy': "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+  });
+  ctx.res.end(f.data);
+});
+R('DELETE', '/api/files/:fid', 'user', async (ctx) => {
+  const fid = id(ctx.params.fid);
+  const eid = await eventOf('event_files', fid);
+  const acc = await need(ctx.user, eid, 'any');
+  const f = await db.one('SELECT name, uploader_id FROM event_files WHERE id=$1', [fid]);
+  if (acc.lvl !== 'admin' && f.uploader_id !== ctx.user.id) throw new HttpError(403, 'Csak a saját feltöltésedet törölheted (vagy az adminisztrátor).');
+  await db.run('DELETE FROM event_files WHERE id=$1', [fid]);
+  await log(db, eid, ctx.user.name, `Fájl törölve: ${f.name}`);
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- ruhatár
+// A fogasszám a vendég belépőjéhez kötődik: leadáskor beolvassák a QR-kódot és beírják a fogas számát,
+// kiadáskor újra beolvassák, és a rendszer megmondja, melyik fogason van. Kiadás után a szám újra kiadható.
+async function cloakGuest(ctx) {
+  const gid = id(ctx.params.gid);
+  const eid = await eventOf('guests', gid);
+  await need(ctx.user, eid, 'ruhatar');
+  const g = await db.one('SELECT g.*, r.cancelled FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.id=$1', [gid]);
+  return { gid, eid, g };
+}
+R('POST', '/api/guests/:gid/cloak', 'user', async (ctx) => {
+  const { gid, eid, g } = await cloakGuest(ctx);
+  if (g.cancelled) throw bad(`${g.name}: lemondott jelentkezés.`);
+  const no = str(ctx.body.no, 'fogasszám', { min: 1, max: 12 }).toUpperCase();
+  if (g.cloak_no && !g.cloak_out_at) throw bad(`${g.name} már leadott egy kabátot, a száma: ${g.cloak_no}.`);
+  const taken = await db.one(`SELECT name FROM guests WHERE event_id=$1 AND lower(cloak_no)=lower($2) AND cloak_out_at IS NULL AND cloak_no IS NOT NULL`, [eid, no]);
+  if (taken) throw new HttpError(409, `A(z) ${no}. fogas már foglalt (${taken.name}).`);
+  await db.run('UPDATE guests SET cloak_no=$2, cloak_in_at=now(), cloak_out_at=NULL WHERE id=$1', [gid, no]);
+  await log(db, eid, ctx.user.name, `Ruhatár: ${g.name} leadta, fogas: ${no}`);
+  return { no };
+});
+R('POST', '/api/guests/:gid/cloak-out', 'user', async (ctx) => {
+  const { gid, eid, g } = await cloakGuest(ctx);
+  if (!g.cloak_no || g.cloak_out_at) throw bad(`${g.name} nem adott le kabátot.`);
+  await db.run('UPDATE guests SET cloak_out_at=now() WHERE id=$1', [gid]);
+  await log(db, eid, ctx.user.name, `Ruhatár: ${g.name} elvitte, fogas: ${g.cloak_no}`);
+  return { no: g.cloak_no };
+});
+/** Elírás javítása: az utolsó ruhatári lépés visszavonása (leadás törlése, vagy kiadás visszavétele). */
+R('POST', '/api/guests/:gid/cloak-undo', 'user', async (ctx) => {
+  const { gid, eid, g } = await cloakGuest(ctx);
+  if (!g.cloak_no) throw bad('Nincs mit visszavonni.');
+  if (g.cloak_out_at) {
+    const taken = await db.one(`SELECT name FROM guests WHERE event_id=$1 AND lower(cloak_no)=lower($2) AND cloak_out_at IS NULL AND id<>$3`, [eid, g.cloak_no, gid]);
+    if (taken) throw new HttpError(409, `A(z) ${g.cloak_no}. fogast azóta ${taken.name} kapta meg.`);
+    await db.run('UPDATE guests SET cloak_out_at=NULL WHERE id=$1', [gid]);
+    await log(db, eid, ctx.user.name, `Ruhatár: kiadás visszavonva, ${g.name}, fogas: ${g.cloak_no}`);
+  } else {
+    await db.run('UPDATE guests SET cloak_no=NULL, cloak_in_at=NULL WHERE id=$1', [gid]);
+    await log(db, eid, ctx.user.name, `Ruhatár: leadás visszavonva, ${g.name}, fogas: ${g.cloak_no}`);
+  }
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- várólista
+/** Jegytípusonkénti darabszám a vendéglistából: { jegytípus id: db }. */
+const ticketCounts = (gs) => { const o = {}; for (const g of gs) o[g.tt] = (o[g.tt] || 0) + 1; return o; };
+R('POST', '/api/public/:slug/waitlist', 'public', async (ctx) => {
+  ctx.limit('public', 20, 10 * 60_000);
+  const e = await publicEvent(ctx.params.slug);
+  if (e.anonymized || !e.is_open) throw bad('A jelentkezés erre az eseményre le van zárva.');
+  if (!e.waitlist_on) throw bad('Ennél az eseménynél nincs várólista.');
+  if (ctx.body.consent !== true) throw bad('Az adatkezelési hozzájárulás nélkül nem tudunk jelentkezést fogadni.');
+  const res = await db.tx(async (t) => {
+    await t.q('SELECT pg_advisory_xact_lock($1)', [e.id]);
+    // ugyanaz az ellenőrzés, mint a jelentkezésnél: név, jegytípus, kötelező kérdések
+    const gs = await parseGuests(t, e.id, ctx.body.guests);
+    // ha mégis van elég hely, ne a várólistára kerüljön, hanem jelentkezzen rendesen
+    let fits = gs.length <= e.capacity - (await activeCount(t, e.id));
+    if (fits) { try { await checkQuota(t, e.id, countByType(gs)); } catch (_) { fits = false; } }
+    if (fits) throw bad('Közben felszabadult hely: jelentkezz közvetlenül, a Jelentkezem gombbal.');
+    const w = await t.one(`INSERT INTO waitlist (event_id, name, email, answers, tickets, people, consent) VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,true) RETURNING id`,
+      [e.id, gs[0].name, gs[0].a.email || '', JSON.stringify(gs[0].a), JSON.stringify(ticketCounts(gs)), gs.length]);
+    const pos = Number((await t.one(`SELECT COUNT(*)::int AS c FROM waitlist WHERE event_id=$1 AND status='var' AND id <= $2`, [e.id, w.id])).c);
+    await log(t, e.id, 'Jelentkezési oldal', `Várólistára jelentkezett: ${gs[0].name} (${gs.length} fő)`);
+    return { name: gs[0].name, email: gs[0].a.email || '', people: gs.length, pos };
+  });
+  if (res.email) await mail.sendNotice({ eventId: e.id, eventName: e.name, name: res.name, email: res.email, template: 'varolista', sentBy: 'Jelentkezési oldal',
+    subject: `Várólista: ${e.name}`,
+    text: `Kedves ${res.name}!\n\nAz esemény jelenleg betelt, ezért felírtunk a várólistára (${res.people} fő). Most a(z) ${res.pos}. vagy a sorban.\n\nHa felszabadul hely, a szervezők felvesznek, és e-mailben megkapod a visszaigazolást a QR-kódos ${res.people > 1 ? 'belépőkkel' : 'belépővel'}. Addig nincs teendőd.\n\nÜdvözlettel:\na szervezők` });
+  return { ok: true, email: res.email, pos: res.pos };
+});
+/** Felvétel a várólistáról: rendes jelentkezés lesz belőle (a hely és a jegykeret ellenőrzésével), a vendég megkapja a visszaigazolást. */
+R('POST', '/api/waitlist/:wid/promote', 'user', async (ctx) => {
+  const wid = id(ctx.params.wid);
+  const eid = await eventOf('waitlist', wid);
+  await need(ctx.user, eid, 'jel');
+  // előbb lefoglaljuk a sort, hogy dupla kattintásra se legyen belőle két jelentkezés
+  const w = await db.one(`UPDATE waitlist SET status='felveve', done_at=now(), done_by=$2 WHERE id=$1 AND status='var' RETURNING *`, [wid, ctx.user.name]);
+  if (!w) throw bad('Ez a vendég már nincs a várólistán.');
+  const tts = await db.q('SELECT id FROM ticket_types WHERE event_id=$1 ORDER BY sort, id', [eid]);
+  const guests = [];
+  for (const tt of tts) for (let k = 0; k < (Number((w.tickets || {})[tt.id]) || 0); k++)
+    guests.push({ name: guests.length ? '' : w.name, ticketTypeId: tt.id, answers: guests.length ? {} : w.answers });
+  try {
+    if (guests.length !== w.people) throw bad('A várólistás jelentkezés egyik jegytípusát azóta törölték. Rögzítsd kézzel.');
+    const r = await createRegistration(eid, { guests, consent: w.consent }, ctx.user.name, 'staff');
+    await db.run('UPDATE waitlist SET reg_id=$2 WHERE id=$1', [wid, r.regId]);
+    await log(db, eid, ctx.user.name, `Várólistáról felvéve: ${w.name} (${w.people} fő)`);
+    return { id: String(r.regId), email: r.email };
+  } catch (err) {
+    await db.run(`UPDATE waitlist SET status='var', done_at=NULL, done_by=NULL WHERE id=$1`, [wid]);
+    throw err;
+  }
+});
+R('DELETE', '/api/waitlist/:wid', 'user', async (ctx) => {
+  const wid = id(ctx.params.wid);
+  const eid = await eventOf('waitlist', wid);
+  await need(ctx.user, eid, 'jel');
+  const w = await db.one('DELETE FROM waitlist WHERE id=$1 RETURNING name, people', [wid]);
+  await log(db, eid, ctx.user.name, `Levéve a várólistáról: ${w.name} (${w.people} fő)`);
+  return { ok: true };
 });
 
 // ---------------------------------------------------------------- indulás

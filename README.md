@@ -17,6 +17,11 @@ Bálok és rendezvények jelentkezői, befizetései, ülésrendje és beléptet�
 - **Nyomtatható ülésrend**: asztalonkénti névsor pipálható oszloppal, és kitehető asztalkártyák.
 - **E-mail**: automatikus visszaigazolás, és bál előtti levél mindenkinek a saját nevével, asztalával és QR-kódjával.
 - **Excel export** mindenről, az ülésrend külön is exportálható.
+- **Kivetítő és üdvözlő tévé**: a bejárati tévén vagy kivetítőn egy linkkel, bejelentkezés nélkül. Három nézete van: az épp belépő vendég neve és asztala a terem rajzán; egész este futó üdvözlőkép óra és váltakozó üzenetek mellett, ahol belépéskor az üdvözlés helyére áttűnik az érkező neve és asztala; és a szavazás állása élőben.
+- **Szavazás**: kiírod a kérdést, és egy gombbal e-mailben kiküldöd a már bent lévő vendégeknek (vagy mindenkinek). A levélben lévő gombbal szavaznak, az eredmény élőben számolódik, és a kivetítőn is mutatható.
+- **Ruhatár**: a kabát fogasszáma a vendég QR-kódos belépőjéhez kötődik. Leadáskor és kiadáskor is a belépőt kell beolvasni, a rendszer pedig megmondja, melyik fogason van a kabát. A ruhatárosnak külön lapja és jogosultsága van.
+- **Várólista**: ha betelt az esemény vagy egy jegytípus, a jelentkezési oldalon fel lehet iratkozni a várólistára. A szervező egy gombbal veszi fel a várólistáról, ha felszabadul hely, és a vendég megkapja a QR-kódos belépőket.
+- **Közös fájltár** eseményenként: forgatókönyv, beszédek, zenelista. Minden szervező eléri, aki az eseményhez hozzá van rendelve.
 - **Szerepkörök**: adminisztrátor, valamint segédek, akiknek eseményenként bepipálhatod, mihez férnek hozzá (jelentkezések, befizetések, ülésrend, beléptetés, e-mail, napló).
 - **Napló**: ki, mikor, mit csinált.
 - **Adatvédelem**: hozzájárulás a jelentkezésnél, és automatikus anonimizálás a bál után.
@@ -75,6 +80,44 @@ A bál napján a bejáratnál gyakran rossz a wifi, ezért a beléptetés háló
 - A felület offline újratöltéséhez **HTTPS vagy localhost** kell (ez a böngésző feltétele). HTTP-n a beléptetés addig működik offline, amíg a lapot nyitva hagyod.
 - **Több telefon esetén** figyelj arra, hogy offline nem látják egymást: ha ugyanazt a vendéget két készülék is beolvassa, a szinkronizáláskor derül ki, és a rendszer jelzi. A bejáratnál érdemes elosztani, ki melyik sort viszi.
 
+## Várólista
+
+Ha az esemény betelt, vagy a választott jegytípus elfogyott, a jelentkezési oldal a *Jelentkezem* helyett a *Feliratkozom a várólistára* gombot mutatja. A vendég ugyanazt az űrlapot tölti ki, e-mailben visszaigazolást kap, és megtudja, hányadik a sorban. A várólista nem számít a létszámba, és fizetni sem kell érte.
+
+A *Jelentkezések* lap *Várólista* szűrőjén látod a sort. Ha felszabadul hely (lemondás vagy keretbővítés), a *Felvétel* gombbal rendes jelentkezés lesz belőle, és a foglaló megkapja a visszaigazolást a QR-kódos belépőkkel. A gomb addig szürke, amíg nincs elég hely vagy jegy. Az *Áttekintés* teendői között is jelzi, ha valaki azonnal felvehető. A várólista a *Beállításokban* kikapcsolható; az anonimizálás törli.
+
+## Kivetítő és üdvözlő tévé
+
+Az esemény *Kivetítő* lapján a *Kivetítő link létrehozása* gombbal három link készül:
+
+- **Beléptetés**: nagy betűvel az épp belépő vendég neve és asztala, a terem rajzán kiemelve az asztalával. Ha egyszerre többen érkeznek, sorban mutatja őket.
+- **Üdvözlő tévé**: egész este futó kép az esemény nevével, órával és a lapon megadott üzenetekkel (például „Ruhatár a bejárattól balra”, „Vacsora 20:00-kor”). Belépéskor az üdvözlő szöveg elmosódva eltűnik, és a helyén néhány másodpercig az érkező neve és asztala látszik.
+- **Szavazás eredménye**: a nyitott, vagy a legutóbb lezárt szavazás állása élőben, nevek nélkül.
+
+A kivetítő háttere elmosott színfoltokból áll, előttük a világosabb szín lassan, folyton változó formában folyik ide-oda; a lapon hét színkombó közül választhatsz. Ha egy tévén mást szeretnél, a link végére írd: `&t=smaragd` (a kombók: `ejfel`, `naplemente`, `smaragd`, `pezsgo`, `jeg`, `rozsa`, `bordo`).
+
+A tévén nyisd meg a linket egy böngészőben, és koppints rá a teljes képernyőhöz. A link bejelentkezés nélkül működik, ezért ne tedd ki nyilvánosan. Ha illetéktelen kézbe került, a *Link újragenerálása* gombbal a régi azonnal megszűnik. A *Próbaüdvözlés küldése* gomb néhány másodpercre egy próbavendéget mutat minden nyitott kivetítőn, így a helyszínen kipróbálhatod. A nevek mutatása kikapcsolható: ilyenkor csak az asztal látszik.
+
+## Szavazás
+
+A *Szavazás* lapon írod ki a kérdést és a lehetőségeket, majd a *Kiküldés* gombbal megy ki a levél. Alapból a már beléptetett vendégek kapják meg (akiknek van e-mail címe), de kérheted azt is, hogy mindenki megkapja. Ha később újabb vendégek érkeznek, a *Kiküldés az újaknak* gombbal nekik is elküldheted. Egy e-mail címre egy szavazat jut.
+
+A levélben minden lehetőségnek saját gombja van. A gomb a szavazóoldalt nyitja meg, ahol egy koppintással kell megerősíteni a szavazatot. Erre azért van szükség, mert egyes levelezők minden linket automatikusan megnyitnak ellenőrzésre, és így nem szavazhatnak a vendég helyett. Amíg a szavazás nyitva van, a vendég meggondolhatja magát. Lezárás után a szavazóoldal a végeredményt mutatja.
+
+## Ruhatár
+
+A ruhatárosnak elég a *Csak ruhatár* hozzáférés. A *Ruhatár* lapon ugyanúgy indul a kamera, mint a beléptetésnél.
+
+- **Leadás**: olvasd be a vendég QR-kódját, írd be a fogascédula számát (a rendszer felajánlja a legkisebb szabad számot), és nyomj Entert.
+- **Kiadás**: olvasd be újra a QR-kódot. A rendszer nagyban kiírja a fogas számát; a kabát odaadása után nyomd meg a *Kiadva* gombot, és a szám újra kiadható.
+- Névre, belépőkódra és fogasszámra is lehet keresni, ha a vendégnél nincs ott a belépő. Elírásnál a *visszavonás* segít.
+
+A ruhatár hálózatot igényel, offline nem működik (az offline mód csak a beléptetésre vonatkozik).
+
+## Fájltár
+
+Az esemény *Fájltár* lapjára bármelyik hozzárendelt szervező feltölthet fájlt (fájlonként legfeljebb 25 MB, eseményenként összesen 500 MB). A PDF-ek, képek és szövegfájlok a böngészőben nyílnak meg, minden más letöltődik. Törölni a feltöltő és az adminisztrátor tud. A fájlok az adatbázisban vannak, így a `pg_dump` mentés ezeket is tartalmazza. Az esemény anonimizálása a fájlokat nem törli, az esemény törlése igen.
+
 ## Szerepkörök és hozzáférés
 
 Az **adminisztrátor** mindent lát és csinál: eseményt hoz létre, másol és töröl, beállít, felhasználókat kezel, anonimizál.
@@ -88,10 +131,15 @@ A **segéd** csak azokon az eseményeken dolgozik, amelyekhez hozzárendelted, �
 | Befizetések | befizetés rögzítése és törlése (a Jelentkezések lapon) |
 | Ülésrend | asztalok és ültetés |
 | Beléptetés | QR-kód beolvasása a bejáratnál |
+| Ruhatár | fogasszám a belépőhöz, kabát kiadása |
+| Kivetítő | a tévé és kivetítő linkjei, üdvözlő üzenetek |
+| Szavazás | szavazás kiírása, kiküldése és eredménye |
 | E-mail | bál előtti levél kiküldése, elküldött levelek |
 | Napló | ki, mikor, mit csinált |
 
-Segédet a *Felhasználók* oldalon veszel fel. Az esemény *Beállítások* lapján rendeled hozzá, és ott pipálod be, mihez férhet hozzá. A *Mindenhez* és a *Csak beléptetés* gomb egy kattintással beállítja a két leggyakoribb esetet. Amihez a segédnek nincs hozzáférése, azt a lapot nem is látja. A szerver sem engedi a műveletet, és az oda tartozó adatokat (például a vendégek e-mail címét) sem küldi le neki. A *Beállítások* lap mindig csak az adminisztrátoré.
+A **Fájltár** lapot mindenki látja, aki az eseményhez hozzá van rendelve.
+
+Segédet a *Felhasználók* oldalon veszel fel. Az esemény *Beállítások* lapján rendeled hozzá, és ott pipálod be, mihez férhet hozzá. A *Mindenhez*, a *Csak beléptetés* és a *Csak ruhatár* gomb egy kattintással beállítja a leggyakoribb eseteket. Amihez a segédnek nincs hozzáférése, azt a lapot nem is látja. A szerver sem engedi a műveletet, és az oda tartozó adatokat (például a vendégek e-mail címét) sem küldi le neki. A *Beállítások* lap mindig csak az adminisztrátoré.
 
 A kezdő jelszót te adod meg, belépés után a *Jelszó* gombbal megváltoztathatja.
 
@@ -134,6 +182,8 @@ src/server.js        HTTP szerver, belépés, biztonsági fejlécek
 src/api.js           minden API-végpont és jogosultság
 src/mail.js          e-mail küldés QR-kóddal (SMTP)
 public/              a felület (app.js) és a nyilvános jelentkezési oldal (j.js)
+public/screen.*      a kivetítő (bejelentkezés nélkül, titkos linkkel)
+public/vote.*        a szavazóoldal, ahová a szavazólevél gombjai vezetnek
 public/offline.js    a bejárati vendéglista és a beléptetési sor a böngészőben
 public/sw.js         service worker: a felület offline is betöltődik
 public/vendor/       helyben tárolt QR-olvasó (offline is kell)
@@ -142,6 +192,7 @@ test/api.test.js     végponttól végpontig tartó teszt
 test/ui.smoke.js     böngészős füstteszt (Playwright)
 test/ui.features.js  böngészős teszt a keretre, tömeges műveletekre,
                      automatikus és nyomtatható ülésrendre, offline beléptetésre
+test/ui.extras.js    böngészős teszt a ruhatárra, a kivetítőre, a szavazásra, a fájltárra és a várólistára
 test/ui.resp.js      reszponzív ellenőrzés több képernyőszélességen
 test/seed.js         tesztadat felvétele az API-n át (az ui.resp.js ezt használja)
 ```

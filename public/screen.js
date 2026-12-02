@@ -1,0 +1,242 @@
+'use strict';
+/* Kivetítő: bejelentkezés nélkül, a titkos linkkel nyílik meg (/kivetito/<kód>?m=belep|udv|szav).
+   Két másodpercenként lekéri az állapotot; az új érkezőket sorba állítja, és egyenként mutatja. */
+{
+const $ = (s) => document.querySelector(s);
+const h = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const dd = (d) => new Date(d + 'T12:00:00').toLocaleDateString('hu-HU', { year: 'numeric', month: 'long', day: 'numeric' });
+const token = decodeURIComponent(location.pathname.split('/')[2] || '');
+const qm = new URLSearchParams(location.search).get('m');
+const MODE = ['belep', 'udv', 'szav'].includes(qm) ? qm : 'udv';
+const POLL_MS = 2000;
+// ennyi ideig látszik egy érkező; ha többen várnak, rövidebb ideig, hogy a sor ne maradjon le
+const SHOW = MODE === 'belep' ? 8000 : 6500, SHOW_BUSY = MODE === 'belep' ? 4500 : 4000, SHOW_ADD = 4000;
+const MSG_MS = 7000;
+
+let D = null, gone = null, offline = false, first = true;
+const seen = new Set();
+const queue = [];
+/** Új érkező: ha a társasága épp a képernyőn van, oda kerül; ha a sorban vár, ahhoz csatlakozik. */
+function addArrival(a) {
+  if (cur && !a.test && cur.r === a.r) {
+    cur.items.push(a); cur.added = a;
+    // hogy a később érkezőt is el lehessen olvasni, kicsit tovább marad kint
+    curUntil = Math.max(curUntil, Date.now() + SHOW_ADD);
+    curAt = Math.max(curAt, Date.now() + SHOW_ADD - SHOW_BUSY); // ha mások is várnak, akkor is kapjon ennyi időt
+    return;
+  }
+  const q = !a.test && queue.find((g) => g.r === a.r);
+  if (q) { q.items.push(a); return; }
+  queue.push({ key: a.id + ':' + a.t, r: a.r, test: !!a.test, items: [a], added: null });
+}
+let cur = null, curAt = 0, curUntil = 0, msgI = 0, msgAt = Date.now();
+
+// --- a terem rajza (ugyanaz az adat, mint az ülésrendnél; 1600 × 1000 egység, az asztalok százalékban)
+const RW = 1600, RH = 1000;
+const DEF_ROOM = [
+  { t: 'rect', x: 528, y: 30, w: 544, h: 80, rot: 0, stroke: 'ink', fill: 'ink', lw: 2, label: 'Színpad', size: 22 },
+  { t: 'rect', x: 576, y: 400, w: 448, h: 280, rot: 0, stroke: 'gray', fill: 'bg', lw: 2, dash: true, label: 'Táncparkett', size: 22 },
+  { t: 'line', x1: 725, y1: 995, x2: 875, y2: 995, stroke: 'ink', lw: 10, a: 0 },
+  { t: 'text', x: 800, y: 962, rot: 0, label: 'Bejárat', size: 22, stroke: 'gray' },
+];
+const pc = (c) => `var(--pc-${c})`;
+const pf = (c) => (c === 'none' ? 'none' : `var(--pf-${c})`);
+function arrowHead(x1, y1, x2, y2, lw, col) {
+  const a = Math.atan2(y2 - y1, x2 - x1), L = 14 + lw * 3, W = 0.45;
+  const p = (k) => `${x2 - L * Math.cos(a + k)},${y2 - L * Math.sin(a + k)}`;
+  return `<polygon points="${x2},${y2} ${p(W)} ${p(-W)}" style="fill:${pc(col)}"/>`;
+}
+function itemSvg(it) {
+  const da = it.dash ? ` stroke-dasharray="${it.lw * 4} ${it.lw * 3}"` : '';
+  const st = `stroke:${pc(it.stroke)};stroke-width:${it.lw}`;
+  if (it.t === 'rect' || it.t === 'ellipse') {
+    const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+    const shape = it.t === 'rect' ? `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}"` : `<ellipse cx="${cx}" cy="${cy}" rx="${it.w / 2}" ry="${it.h / 2}"`;
+    const lab = it.label ? `<text x="${cx}" y="${cy}" class="rl" style="font-size:${it.size}px;fill:${it.fill === 'ink' ? 'var(--bg)' : 'var(--ink)'}">${h(it.label)}</text>` : '';
+    return `<g transform="rotate(${it.rot || 0} ${cx} ${cy})">${shape} style="fill:${pf(it.fill)};${st}"${da}/>${lab}</g>`;
+  }
+  if (it.t === 'line') return `<g><line x1="${it.x1}" y1="${it.y1}" x2="${it.x2}" y2="${it.y2}" style="${st};stroke-linecap:${it.a ? 'butt' : 'round'}"${da}/>${it.a ? arrowHead(it.x1, it.y1, it.x2, it.y2, it.lw, it.stroke) : ''}${it.a === 2 ? arrowHead(it.x2, it.y2, it.x1, it.y1, it.lw, it.stroke) : ''}</g>`;
+  if (it.t === 'pen') return `<path d="M${it.pts.map((p) => `${p[0]} ${p[1]}`).join(' L')}" style="${st};fill:none;stroke-linecap:round;stroke-linejoin:round"${da}/>`;
+  return `<g transform="rotate(${it.rot || 0} ${it.x} ${it.y})"><text x="${it.x}" y="${it.y}" class="rl" style="font-size:${it.size}px;fill:${pc(it.stroke)};font-weight:${it.bold ? 700 : 500}">${h(it.label)}</text></g>`;
+}
+/** Asztal a rajzon; a felületen 780 px széles terem méreteiből átszámolva. */
+function tableSvg(t, me) {
+  const x = t.x / 100 * RW, y = t.y / 100 * RH, half = Math.ceil(t.seats / 2);
+  const shape = t.shape === 'round'
+    ? `<circle cx="${x}" cy="${y}" r="82"/>${me ? `<circle class="ring" cx="${x}" cy="${y}" r="82"/>` : ''}`
+    : (() => { const w = Math.max(170, half * 30 + 36) * 2.05 - 74, hh = 98; return `<rect x="${x - w / 2}" y="${y - hh / 2}" width="${w}" height="${hh}"/>${me ? `<rect class="ring" x="${x - w / 2}" y="${y - hh / 2}" width="${w}" height="${hh}"/>` : ''}`; })();
+  return `<g class="tb ${me ? 'me' : ''}">${shape}<text x="${x}" y="${y}">${h(t.name)}</text></g>`;
+}
+function mapSvg(d, tbs) {
+  const items = d.room || DEF_ROOM;
+  // a kiemelt asztal kerül legfelülre, hogy a többi ne takarja
+  const tables = d.tables.slice().sort((a, b) => tbs.includes(a.id) - tbs.includes(b.id));
+  return `<div class="map"><svg viewBox="0 0 ${RW} ${RH}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${items.map(itemSvg).join('')}${tables.map((t) => tableSvg(t, tbs.includes(t.id))).join('')}</svg></div>`;
+}
+
+// --- nézetek
+// A színpad három rétegből áll: a nyugalmi kép (L0) és két vendégréteg (LA, LB). Új érkezőnél a soron
+// következő vendégréteg kapja a nevet, és áttűnéssel cserélődik: a régi szöveg elmosódva eltűnik,
+// a helyén megjelenik az új. Így vendégről vendégre is folyamatos az átmenet.
+const when = (d) => `${dd(d.date)}${d.time ? ', ' + h(d.time) : ''} · ${h(d.venue)}`;
+function idleHtml() {
+  const d = D;
+  if (MODE === 'belep') return `<div class="sc-idle"><span class="kick">Üdvözlünk</span><h1>${h(d.name)}</h1><p>A belépéshez mutasd fel a QR-kódodat.</p></div>`;
+  if (MODE === 'udv') {
+    const msgs = d.msgs.length ? d.msgs : [when(d)];
+    return `<div class="sc-idle"><span class="kick">Üdvözlünk</span><h1>${h(d.name)}</h1><div class="rot"><span>${d.msgs.length ? h(msgs[msgI % msgs.length]) : msgs[0]}</span></div></div>`;
+  }
+  const p = d.poll;
+  if (!p) return `<div class="sc-idle"><span class="kick">Szavazás</span><h1>Hamarosan</h1><p>Amint kimegy a szavazás, itt látszik az állása.</p></div>`;
+  return `<div class="sc-poll" data-k="${h(pollKey(p))}"><span class="kick">${p.status === 'closed' ? 'Végeredmény' : 'Szavazás, élőben'}</span><h1>${h(p.q)}</h1><div class="bars">${p.opts.map((o) => `<div class="bar" data-o="${h(o.id)}"><span class="l">${h(o.label)}</span><span class="tr"><i></i></span><span class="v"></span></div>`).join('')}</div></div>`;
+}
+/** Egy üdvözlés: egy társaság (foglalás) éppen belépett tagjai. A később érkező társ az épp kint lévő
+    üdvözléshez adódik hozzá (a „+ N fő” nő), nem kap külön képet. */
+const queuedPeople = () => queue.reduce((n, g) => n + g.items.length, 0);
+function guestHtml(g) {
+  const its = g.items, many = its.length > 1;
+  const tbs = [...new Set(its.map((a) => a.tb).filter(Boolean))];
+  const tnames = tbs.map((id) => (D.tables.find((x) => x.id === id) || {}).name).filter(Boolean);
+  // egy név (a foglalóé, ha ő is belépett, különben az elsőként érkezőé), a többiek csak létszámmal: „Nagy Lili + 3 fő”
+  const lead = its.find((a) => a.b) || its[0], rest = its.length - 1;
+  const nm = `<span>${lead.n ? h(lead.n) : many ? 'Üdvözlünk!' : 'Kedves vendégünk!'}</span>`;
+  const more = rest ? `<span class="more ${g.added ? 'add' : ''}">${lead.n ? `+ ${rest} fő` : `${its.length} fő`}</span>` : '';
+  const lab = tnames.length > 1 ? 'Az asztalaitok' : many ? 'Az asztalotok' : 'Az asztalod';
+  const tbl = tnames.length ? `<div class="tbl"><span>${lab}</span><b>${tnames.map(h).join(', ')}</b></div>`
+    : (MODE === 'belep' ? `<div class="tbl none"><span>${lab}</span><b>A helyeteket a szervezők mutatják meg.</b></div>` : '');
+  const q = queuedPeople();
+  const text = `<div class="gtxt"><span class="kick">${g.test ? 'Próba' : 'Üdvözlünk'}</span><h1 class="gname">${nm}${more}</h1>${tbl}${q ? `<p class="sc-queue">Utána még ${q} vendég érkezett.</p>` : ''}</div>`;
+  return MODE === 'belep' && tbs.length ? `<div class="sc-hi">${text}${mapSvg(D, tbs)}</div>` : `<div class="sc-hi solo">${text}</div>`;
+}
+const pollKey = (p) => JSON.stringify([p.q, p.status, p.opts.map((o) => o.id)]);
+/** A szavazás oszlopait helyben frissítjük, hogy a változás animálva látszódjon. */
+function fillBars() {
+  const p = D && D.poll; if (!p) return;
+  const mx = Math.max(1, ...p.opts.map((o) => o.votes)), top = Math.max(...p.opts.map((o) => o.votes));
+  for (const o of p.opts) {
+    const el = document.querySelector(`.bar[data-o="${CSS.escape(o.id)}"]`); if (!el) continue;
+    el.querySelector('i').style.width = (o.votes / mx * 100) + '%';
+    el.querySelector('.v').innerHTML = `${o.votes}<small>${p.votes ? Math.round(o.votes / p.votes * 100) : 0}%</small>`;
+    el.classList.toggle('win', p.status === 'closed' && top > 0 && o.votes === top);
+  }
+}
+function footHtml() {
+  const d = D;
+  if (MODE === 'belep') return `<span>${when(d)}</span><span>Bent: <b>${d.inn}</b> / ${d.total} vendég</span>`;
+  if (MODE === 'szav') return `<span>${d.poll ? (d.poll.status === 'open' ? 'A szavazás nyitva van' : 'A szavazás lezárult') : ''}</span><span>${d.poll ? `<b>${d.poll.votes}</b> szavazat${d.poll.status === 'open' ? ' · szavazni a levélben kapott gombbal lehet' : ''}` : ''}</span>`;
+  return `<span>${when(d)}</span><span></span>`;
+}
+
+// --- háttér: elmosott, lassan vándorló színfoltok, előttük a világosabb szín folyik ide-oda
+const THEMES = ['ejfel', 'naplemente', 'smaragd', 'pezsgo', 'jeg', 'rozsa', 'bordo'];
+const BG = `<div class="bg" aria-hidden="true"><i class="b b1"></i><i class="b b2"></i><i class="b b3"></i><i class="b b4"></i></div>
+<div class="flows" aria-hidden="true"><i class="flow f1"></i><i class="flow f2"></i><i class="flow f3"></i></div>`;
+// a folyó foltok: időnként új, véletlen helyet, méretet és formát kapnak, és lassan átfolynak oda
+const rnd = (a, b) => a + Math.random() * (b - a);
+const blobRadius = () => { const v = () => Math.round(rnd(28, 72)); const a = v(), b = v(), c = v(), d = v(); return `${a}% ${100 - a}% ${b}% ${100 - b}% / ${c}% ${d}% ${100 - d}% ${100 - c}%`; };
+function flowOne(el, first) {
+  const dur = first ? 0 : rnd(11, 18);
+  el.style.transitionDuration = `${dur}s, ${dur}s, .9s, 1.2s`; // forma és hely lassan, a halványítás gyorsan
+  el.style.transform = `translate(${rnd(-15, 85).toFixed(1)}vw, ${rnd(-15, 75).toFixed(1)}vh) rotate(${rnd(0, 360).toFixed(0)}deg) scale(${rnd(.8, 1.7).toFixed(2)}, ${rnd(.7, 1.5).toFixed(2)})`;
+  el.style.borderRadius = blobRadius();
+  setTimeout(() => flowOne(el), (first ? 60 : dur * 1000 * rnd(.55, .85)));
+}
+function startFlows() {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('.flow:not([data-on])').forEach((el) => { el.dataset.on = '1'; flowOne(el, true); });
+}
+const qt = new URLSearchParams(location.search).get('t');
+function applyTheme() {
+  // a ?t= paraméterrel tévénként más színkombó is kérhető
+  const t = THEMES.includes(qt) ? qt : THEMES.includes(D && D.theme) ? D.theme : 'ejfel';
+  if (document.body.dataset.theme !== t) document.body.dataset.theme = t;
+}
+
+let built = false, slot = 'B', shownKey = null;
+const last = {};
+function put(sel, html) { const el = $(sel); if (el && last[sel] !== html) { el.innerHTML = html; last[sel] = html; return true; } return false; }
+function clock() { const el = $('#clock'); if (el) el.textContent = new Date().toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' }); }
+let shownN = 0;
+function stage() {
+  const key = cur ? cur.key : null;
+  if (key && key === shownKey && cur.items.length !== shownN) {
+    // ugyanaz a társaság, újabb tag lépett be: a létszám nő a mostani képen, áttűnés nélkül
+    shownN = cur.items.length; $('#L' + slot).innerHTML = guestHtml(cur); return;
+  }
+  if (key === shownKey) return;
+  shownN = cur ? cur.items.length : 0;
+  shownKey = key;
+  if (key) { slot = slot === 'A' ? 'B' : 'A'; const el = $('#L' + slot); el.innerHTML = guestHtml(cur); void el.offsetWidth; }
+  document.body.classList.toggle('guest', !!key); // a vendég nevénél az alakzatok halványulnak, hogy ne takarjanak
+  $('#L0').classList.toggle('on', !key);
+  $('#LA').classList.toggle('on', !!key && slot === 'A');
+  $('#LB').classList.toggle('on', !!key && slot === 'B');
+}
+function draw() {
+  const root = $('#s');
+  if (D) applyTheme();
+  if (gone) { built = false; root.innerHTML = `${BG}<div class="sc-msg"><div><b>Ez a kivetítő link nem működik</b>${h(gone)}<br>Kérd el a szervezőktől az új linket (Kivetítő lap).</div></div>`; startFlows(); return; }
+  if (!D) { if (offline) root.innerHTML = `${BG}<div class="sc-msg"><div><b>Nincs kapcsolat a szerverrel</b>Újrapróbálom…</div></div>`; startFlows(); return; }
+  if (!built) {
+    root.innerHTML = `${BG}<div class="sc"><div class="sc-top"><span class="ev" id="ev"></span><span class="clock" id="clock"></span></div>
+<div class="stage"><div class="layer on" id="L0"></div><div class="layer" id="LA"></div><div class="layer" id="LB"></div></div>
+<div class="sc-foot" id="foot"></div></div><div id="off"></div>`;
+    built = true; shownKey = null; for (const k of Object.keys(last)) delete last[k];
+    startFlows();
+  }
+  // az esemény neve fent kicsiben, ha a nagy cím épp mást mutat
+  put('#ev', MODE === 'szav' || cur ? h(D.name) : '');
+  if (put('#L0', idleHtml()) || MODE === 'szav') fillBars();
+  stage();
+  put('#foot', footHtml());
+  put('#off', offline ? '<span class="off">Nincs kapcsolat, újrapróbálom</span>' : '');
+  clock();
+}
+
+// --- adatok
+async function load() {
+  try {
+    const r = await fetch('/api/screen/' + encodeURIComponent(token), { cache: 'no-store' });
+    const d = await r.json().catch(() => null);
+    if (r.status === 404) { gone = (d && d.error) || 'A link megszűnt.'; D = null; draw(); return; }
+    if (!r.ok || !d) throw new Error('hiba');
+    gone = null; offline = false;
+    for (const a of d.arrivals) {
+      const k = a.id + ':' + a.t;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      // a kivetítő megnyitásakor (vagy újratöltésekor) a már korábban érkezetteket nem játsszuk le újra
+      if (first && d.now - a.t > 3000) continue;
+      if (MODE === 'szav') continue; // a szavazásnál nincs üdvözlés
+      addArrival(a);
+    }
+    if (seen.size > 2000) { const keep = [...seen].slice(-500); seen.clear(); keep.forEach((k) => seen.add(k)); }
+    first = false;
+    D = d;
+  } catch (_) { offline = true; }
+  draw();
+}
+function tick() {
+  const now = Date.now();
+  let changed = false;
+  // ha közben újabb vendég érkezett, a mostani rövidebb ideig marad kint
+  if (cur && queue.length) curUntil = Math.min(curUntil, curAt + SHOW_BUSY);
+  if (cur && now >= curUntil) { cur = null; changed = true; }
+  if (!cur && queue.length && D) { cur = queue.shift(); curAt = now; curUntil = now + (queue.length ? SHOW_BUSY : SHOW); changed = true; }
+  if (MODE === 'udv' && D && D.msgs.length > 1 && now - msgAt >= MSG_MS) { msgI++; msgAt = now; changed = true; }
+  if (changed) draw(); else clock();
+}
+
+// --- tévén: teljes képernyő koppintásra, a kurzor eltűnik, a kijelző ne aludjon el
+document.addEventListener('click', () => { if (!document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); });
+let idleT = null;
+document.addEventListener('mousemove', () => { document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => document.body.classList.add('idle'), 3000); });
+async function wake() { try { if (navigator.wakeLock && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (_) {} }
+document.addEventListener('visibilitychange', wake);
+wake();
+
+document.title = { belep: 'Kivetítő: beléptetés', udv: 'Üdvözlő tévé', szav: 'Kivetítő: szavazás' }[MODE];
+load();
+setInterval(load, POLL_MS);
+setInterval(tick, 250);
+}

@@ -76,6 +76,23 @@ function readBody(req) {
   });
 }
 
+/** Nyers kérés (fájlfeltöltés): a teljes törzs egy Bufferben, legfeljebb max bájt. */
+function readRaw(req, max) {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length'] || 0);
+    if (declared > max) { reject(new HttpError(413, `A fájl túl nagy (legfeljebb ${Math.round(max / 1048576)} MB).`)); req.resume(); return; }
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > max) { reject(new HttpError(413, `A fájl túl nagy (legfeljebb ${Math.round(max / 1048576)} MB).`)); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 function send(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -95,6 +112,8 @@ function serveStatic(req, res, urlPath) {
   let file;
   if (urlPath === '/' || urlPath === '/index.html') file = 'index.html';
   else if (/^\/j\/[^/]+\/?$/.test(urlPath)) file = 'j.html';
+  else if (/^\/kivetito\/[^/]+\/?$/.test(urlPath)) file = 'screen.html';
+  else if (/^\/sz\/[^/]+\/?$/.test(urlPath)) file = 'vote.html';
   else file = urlPath.replace(/^\/+/, '');
   let full = path.normalize(path.join(PUBLIC_DIR, file));
   if (!full.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(404); return res.end(); }
@@ -140,8 +159,7 @@ async function handle(req, res) {
     if (!route) throw new HttpError(404, 'Ismeretlen végpont.');
     // CSRF-védelem: módosító kérésekhez egyedi fejléc kell, amit idegen oldal nem tud elküldeni
     if (req.method !== 'GET' && req.headers['x-nyitany'] !== '1') throw new HttpError(403, 'Hiányzó biztonsági fejléc.');
-    const body = req.method === 'GET' ? {} : await readBody(req);
-
+    // előbb a belépést nézzük, hogy nagy feltöltést csak bejelentkezett felhasználótól olvassunk be
     const token = cookies(req)[COOKIE];
     let user = null;
     if (token) {
@@ -149,9 +167,12 @@ async function handle(req, res) {
     }
     if (route.auth !== 'public' && !user) throw new HttpError(401, 'Jelentkezz be újra.');
     if (route.auth === 'admin' && user.role !== 'admin') throw new HttpError(403, 'Ehhez adminisztrátori jogosultság kell.');
+    let raw = null, body = {};
+    if (route.raw) raw = await readRaw(req, route.raw);
+    else if (req.method !== 'GET') body = await readBody(req);
 
     const ctx = {
-      req, res, params, body, user, ip,
+      req, res, params, body, raw, user, ip, query: url.searchParams,
       limit: limiter(ip),
       startSession: async (userId) => {
         const t = crypto.randomBytes(32).toString('hex');
@@ -164,8 +185,10 @@ async function handle(req, res) {
       },
     };
     const out = await route.handler(ctx);
+    if (res.headersSent) return; // a végpont maga válaszolt (pl. fájlletöltés)
     send(res, 200, out === undefined ? { ok: true } : out);
   } catch (err) {
+    if (res.headersSent) { res.end(); return; }
     if (err instanceof HttpError) return send(res, err.status, { error: err.message });
     if (err && err.code === '23505') return send(res, 409, { error: 'Ez az érték már foglalt.' });
     console.error(err);

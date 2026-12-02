@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Szavazás</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link id="fontcss" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print">
+<link rel="stylesheet" href="/style.css?v={{BUILD}}">
+<script src="/theme.js?v={{BUILD}}"></script>
+<style>
+.jhead{border-bottom:1px solid var(--ink);padding:40px 0 28px}
+.jhead small{font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--red)}
+.jhead h1{margin:10px 0 0;font-size:clamp(28px,5vw,44px);letter-spacing:-.04em;line-height:1.05}
+.jbody{max-width:640px;margin:0 auto;padding:24px max(16px,4vw) 56px}
+.vopts{display:grid;gap:10px;margin:8px 0 20px}
+.vopt{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:12px 16px;border:1px solid var(--line2);background:var(--bg);color:var(--ink);font:inherit;font-size:17px;font-weight:500;text-align:left;cursor:pointer;border-radius:var(--r)}
+.vopt:hover{border-color:var(--ink)}
+.vopt i{flex:none;width:22px;height:22px;border:2px solid var(--line2);border-radius:50%}
+.vopt.on{border-color:var(--ink);border-width:2px;padding:11px 15px;font-weight:600}
+.vopt.on i{border-color:var(--ink);background:radial-gradient(var(--ink) 45%,transparent 50%)}
+.vgo{width:100%;min-height:52px;font-size:16px}
+.done{border-left:6px solid var(--ok);background:var(--okb);padding:18px 20px;margin-bottom:20px}
+.done h2{color:var(--ok);margin:0 0 6px;font-size:20px}
+.done p{margin:0}
+</style>
+</head>
+<body>
+<div id="v"><div class="loading">Betöltés…</div></div>
+<div id="toast"></div>
+<script src="/vote.js?v={{BUILD}}"></script>
+</body>
+</html>

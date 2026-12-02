@@ -28,6 +28,8 @@ function shellRequest(req, url) {
   if (url.origin !== self.location.origin) return false;
   if (url.pathname.startsWith('/api/')) return false;
   if (url.pathname.startsWith('/j/')) return false;
+  // a kivetítő és a szavazóoldal mindig élő adat, nem a szervezői felület része
+  if (url.pathname.startsWith('/kivetito/') || url.pathname.startsWith('/sz/')) return false;
   if (req.method !== 'GET') return false;
   return true;
 }

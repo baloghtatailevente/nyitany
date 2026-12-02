@@ -159,3 +159,93 @@ ALTER TABLE registrations ADD COLUMN IF NOT EXISTS support_qty integer NOT NULL 
 -- room_ver minden mentéssel nő, így két szerkesztő nem írja felül egymást észrevétlenül.
 ALTER TABLE events ADD COLUMN IF NOT EXISTS room_items jsonb;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS room_ver integer NOT NULL DEFAULT 0;
+
+-- Egyszer lefutó adatátalakítások jelzői (a séma minden induláskor lefut, ezek csak egyszer).
+CREATE TABLE IF NOT EXISTS schema_flags (key text PRIMARY KEY);
+
+-- Új területek (kivetítő, szavazás, ruhatár): aki eddig mindenhez hozzáfért, ezekhez is megkapja egyszer.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_flags WHERE key = 'areas_v2') THEN
+    UPDATE event_staff SET perms = perms || ARRAY['kivetito','szavazas','ruhatar']
+      WHERE perms @> ARRAY['attekintes','jel','fiz','ules','belep','email','naplo'];
+    INSERT INTO schema_flags (key) VALUES ('areas_v2');
+  END IF;
+END $$;
+
+-- Kivetítő: titkos link (bejelentkezés nélkül nyitható a tévén), váltakozó üzenetek, nevek mutatása.
+-- screen_ping: próbaüdvözlés időpontja (a beállításnál a tévé kipróbálásához).
+ALTER TABLE events ADD COLUMN IF NOT EXISTS screen_token text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS screen_msgs jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE events ADD COLUMN IF NOT EXISTS screen_names boolean NOT NULL DEFAULT true;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS screen_ping timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS events_screen_token_uq ON events (screen_token) WHERE screen_token IS NOT NULL;
+
+-- Szavazás: a kérdés és a lehetőségek; a szavazólap vendégenként egy titkos kóddal megy ki e-mailben.
+-- status: draft (még nem ment ki), open (lehet szavazni), closed (lezárva).
+CREATE TABLE IF NOT EXISTS polls (
+  id          serial PRIMARY KEY,
+  event_id    integer NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  question    text NOT NULL,
+  options     jsonb NOT NULL DEFAULT '[]',
+  status      text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','open','closed')),
+  audience    text NOT NULL DEFAULT 'bent' CHECK (audience IN ('bent','mind')),
+  created_by  text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS polls_event_idx ON polls (event_id);
+-- Egy e-mail címre egy szavazólap jut szavazásonként (az email oszlop csak ehhez kell, anonimizáláskor törlődik).
+CREATE TABLE IF NOT EXISTS poll_ballots (
+  id          serial PRIMARY KEY,
+  poll_id     integer NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
+  guest_id    integer REFERENCES guests(id) ON DELETE SET NULL,
+  email       text NOT NULL DEFAULT '',
+  token       text NOT NULL UNIQUE,
+  choice      text,
+  voted_at    timestamptz,
+  sent_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS poll_ballots_poll_idx ON poll_ballots (poll_id);
+
+-- Közös fájltár eseményenként (forgatókönyv, beszédek, zenék listája…). A fájl az adatbázisban van,
+-- így a pg_dump mentés ezt is tartalmazza.
+CREATE TABLE IF NOT EXISTS event_files (
+  id          serial PRIMARY KEY,
+  event_id    integer NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  name        text NOT NULL,
+  mime        text NOT NULL DEFAULT 'application/octet-stream',
+  size        integer NOT NULL,
+  data        bytea NOT NULL,
+  uploaded_by text NOT NULL,
+  uploader_id integer REFERENCES users(id) ON DELETE SET NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS event_files_event_idx ON event_files (event_id, created_at DESC);
+
+-- Ruhatár: a vendég belépőjéhez rendelt fogasszám. Kiadás után a szám felszabadul.
+ALTER TABLE guests ADD COLUMN IF NOT EXISTS cloak_no text;
+ALTER TABLE guests ADD COLUMN IF NOT EXISTS cloak_in_at timestamptz;
+ALTER TABLE guests ADD COLUMN IF NOT EXISTS cloak_out_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS guests_cloak_uq ON guests (event_id, lower(cloak_no)) WHERE cloak_no IS NOT NULL AND cloak_out_at IS NULL;
+
+-- Kivetítő színkombója (lásd public/screen.css).
+ALTER TABLE events ADD COLUMN IF NOT EXISTS screen_theme text NOT NULL DEFAULT 'ejfel';
+
+-- Várólista: ha betelt az esemény (vagy egy jegytípus), a vendég feliratkozhat. A létszámba, az ülésrendbe
+-- és a beléptetésbe nem számít; a szervező a Felvétel gombbal teszi át rendes jelentkezéssé.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS waitlist_on boolean NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS waitlist (
+  id          serial PRIMARY KEY,
+  event_id    integer NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  name        text NOT NULL,
+  email       text NOT NULL DEFAULT '',
+  answers     jsonb NOT NULL DEFAULT '{}',
+  tickets     jsonb NOT NULL DEFAULT '{}',
+  people      integer NOT NULL CHECK (people BETWEEN 1 AND 30),
+  consent     boolean NOT NULL DEFAULT false,
+  status      text NOT NULL DEFAULT 'var' CHECK (status IN ('var','felveve')),
+  reg_id      integer REFERENCES registrations(id) ON DELETE SET NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  done_at     timestamptz,
+  done_by     text
+);
+CREATE INDEX IF NOT EXISTS waitlist_event_idx ON waitlist (event_id, created_at);

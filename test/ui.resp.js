@@ -177,7 +177,7 @@ const PROBE = () => {
     await page.waitForTimeout(300);
     await page.locator('.evc [data-act=openev]').first().click();
     await page.waitForSelector('[data-act=tab]');
-    for (const [id, nev] of [['attekintes', 'attekintes'], ['jel', 'jelentkezesek'], ['ules', 'ulesrend'], ['belep', 'belepteto'], ['email', 'email'], ['naplo', 'naplo'], ['beall', 'beallitasok']]) {
+    for (const [id, nev] of [['attekintes', 'attekintes'], ['jel', 'jelentkezesek'], ['ules', 'ulesrend'], ['belep', 'belepteto'], ['ruhatar', 'ruhatar'], ['kivetito', 'kivetito'], ['szavazas', 'szavazas'], ['fajl', 'fajltar'], ['email', 'email'], ['naplo', 'naplo'], ['beall', 'beallitasok']]) {
       const b = page.locator(`[data-act=tab][data-id=${id}]`);
       if (!(await b.count())) { console.log(`  (nincs fül: ${id})`); continue; }
       await b.first().click();
