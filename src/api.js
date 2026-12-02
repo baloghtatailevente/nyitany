@@ -100,6 +100,13 @@ R('POST', '/api/me/password', 'user', async (ctx) => {
   await db.run('UPDATE users SET pass_hash=$2 WHERE id=$1', [ctx.user.id, await hashPassword(pw)]);
   return { ok: true };
 });
+/** Az alkalmazás nyilvános címe a levelekbe: APP_URL, ennek híján a kérés Origin/Host fejléce. */
+const appUrl = (req) => {
+  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, '');
+  if (process.env.DOMAIN) return `https://${process.env.DOMAIN}`;
+  if (req.headers.origin) return req.headers.origin;
+  return `http://${req.headers.host || 'localhost'}`;
+};
 const pubUser = (u) => ({ id: String(u.id), name: u.name, email: u.email, role: u.role });
 
 // ---------------------------------------------------------------- felhasználók
@@ -116,7 +123,9 @@ R('POST', '/api/users', 'admin', async (ctx) => {
   const pw = str(ctx.body.password, 'jelszó', { min: 8, max: 200 });
   if (await db.one('SELECT 1 AS x FROM users WHERE lower(email)=lower($1)', [email])) throw bad('Ezzel az e-mail címmel már van felhasználó.');
   const u = await db.one('INSERT INTO users (name, email, role, pass_hash) VALUES ($1,$2,$3,$4) RETURNING *', [name, email, role, await hashPassword(pw)]);
-  return pubUser(u);
+  const welcome = ctx.body.welcome === false ? false
+    : mail.sendWelcome({ name: u.name, email: u.email, role: u.role, loginUrl: appUrl(ctx.req), invitedBy: ctx.user.name });
+  return { ...pubUser(u), welcome };
 });
 R('PATCH', '/api/users/:uid', 'admin', async (ctx) => {
   const uid = id(ctx.params.uid);

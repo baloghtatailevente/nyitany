@@ -67,8 +67,17 @@ async function step(name, fn) {
 
   let uSz, uBe;
   await step('segédek felvétele és hozzárendelése', async () => {
-    uSz = (await admin('POST', '/api/users', { name: 'Tóth Bence', email: 'bence@example.hu', password: 'bence-jelszo', role: 'user' })).data.id;
-    uBe = (await admin('POST', '/api/users', { name: 'Kiss Réka', email: 'reka@example.hu', password: 'reka-jelszo1', role: 'user' })).data.id;
+    const w0 = mail.__sent.length;
+    const rSz = await admin('POST', '/api/users', { name: 'Tóth Bence', email: 'bence@example.hu', password: 'bence-jelszo', role: 'user' });
+    uSz = rSz.data.id; assert.equal(rSz.data.welcome, true);
+    await mail.idle();
+    const wm = mail.__sent.at(-1); assert.equal(mail.__sent.length, w0 + 1);
+    assert.equal(wm.to.address, 'bence@example.hu'); assert.match(wm.subject, /Üdvözlünk/);
+    assert.match(wm.text, /Kedves Tóth Bence/); assert.match(wm.text, /segédként/); assert.match(wm.text, /http:\/\/localhost/);
+    assert.ok(!wm.text.includes('bence-jelszo'), 'a jelszó nem kerülhet a levélbe');
+    const w1 = mail.__sent.length;
+    const rBe = await admin('POST', '/api/users', { name: 'Kiss Réka', email: 'reka@example.hu', password: 'reka-jelszo1', role: 'user', welcome: false });
+    uBe = rBe.data.id; assert.equal(rBe.data.welcome, false); await mail.idle(); assert.equal(mail.__sent.length, w1, 'kikapcsolt üdvözlő levél nem megy ki');
     const dup = await admin('POST', '/api/users', { name: 'X', email: 'bence@example.hu', password: '12345678' }); assert.equal(dup.status, 400, JSON.stringify([uSz, uBe, dup.data]));
     assert.equal((await admin('PUT', `/api/events/${E}/staff/${uSz}`, { level: 'szerk' })).status, 200);
     assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { level: 'belep' })).status, 200);

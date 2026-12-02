@@ -132,6 +132,46 @@ async function sendTemplate(regId, template, sentBy, guestIds = null) {
   return targets.length;
 }
 
+/**
+ * Üdvözlő levél egy újonnan felvett felhasználónak: hogyan lép be, mit lát.
+ * A jelszót szándékosan NEM küldjük el: azt az adminisztrátor személyesen adja át.
+ * Visszaadja, hogy sorba állt-e a levél (false, ha nincs SMTP).
+ */
+function sendWelcome({ name, email, role, loginUrl, invitedBy }) {
+  if (!transport) return false;
+  const admin = role === 'admin';
+  const subject = 'Üdvözlünk a Nyitányban!';
+  const text = `Kedves ${name}!
+
+${invitedBy} felvett téged a Nyitányba, a bálok és rendezvények szervezőfelületére, ${admin ? 'adminisztrátorként' : 'segédként'}.
+
+Belépés: ${loginUrl}
+Felhasználónév: ${email}
+Kezdő jelszó: ${invitedBy} személyesen adja át neked.
+
+${admin
+    ? 'Adminisztrátorként minden eseményt látsz, új eseményt hozhatsz létre, és te kezeled a felhasználókat is.'
+    : 'Segédként azokon az eseményeken dolgozol, amelyekhez hozzárendelnek, és csak azokat a lapokat látod, amelyekhez hozzáférést kaptál (például jelentkezések, befizetések, ülésrend, beléptetés).'}
+
+Első lépések:
+1. Nyisd meg a fenti címet, és lépj be az e-mail címeddel és a kapott jelszóval.
+2. A menü alján a Jelszó gombbal cseréld le a kezdő jelszót egy sajátra.
+3. ${admin ? 'Az Események oldalon hozd létre vagy nyisd meg az első eseményt.' : 'Az Események oldalon megtalálod azokat a rendezvényeket, amelyeken dolgozol. Ha még üres, szólj az adminisztrátornak.'}
+
+Ha nem számítottál erre a levélre, nyugodtan hagyd figyelmen kívül.`;
+  const html = `<!doctype html><html><body style="margin:0;background:#f6eef1;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;color:#1d1318">
+<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden">
+<div style="background:#7a1f3d;color:#ffffff;padding:18px 24px;font:bold 22px Georgia,serif">Üdvözlünk a Nyitányban!</div>
+<div style="padding:22px 24px;font-size:15px;line-height:1.6">${esc(text).replace(/\n/g, '<br>')}
+<p style="margin:24px 0 0;text-align:center"><a href="${esc(loginUrl)}" style="display:inline-block;background:#7a1f3d;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:bold">Belépés</a></p>
+</div></div></body></html>`;
+  queue([async () => {
+    try { await transport.sendMail({ from: MAIL_FROM, to: { name, address: email }, subject, text, html }); }
+    catch (err) { console.error('Üdvözlő e-mail hiba:', err.message); }
+  }]);
+  return true;
+}
+
 // Egyszerű sor: egyszerre egy levél megy ki, hogy az SMTP szolgáltató ne fojtsa vissza.
 const pending = [];
 let running = false;
@@ -149,4 +189,4 @@ function queue(jobs) {
 }
 const idle = () => new Promise((r) => { const t = setInterval(() => { if (!running && !pending.length) { clearInterval(t); r(); } }, 50); });
 
-module.exports = { __sent: testSent, sendTemplate, VARS, fill, vars, smtpConfigured: () => !!transport, idle };
+module.exports = { __sent: testSent, sendTemplate, sendWelcome, VARS, fill, vars, smtpConfigured: () => !!transport, idle };
