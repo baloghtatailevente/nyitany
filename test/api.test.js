@@ -7,6 +7,7 @@ process.env.ADMIN_EMAIL = 'admin@example.hu';
 process.env.ADMIN_PASSWORD = 'titkos-jelszo-1';
 process.env.ADMIN_NAME = 'Teszt Admin';
 process.env.SMTP_HOST = 'test';
+process.env.MAIL_FROM = 'Régi Név <nyitany@example.hu>';
 
 const assert = require('assert');
 const { main } = require('../src/server');
@@ -73,6 +74,7 @@ async function step(name, fn) {
     await mail.idle();
     const wm = mail.__sent.at(-1); assert.equal(mail.__sent.length, w0 + 1);
     assert.equal(wm.to.address, 'bence@example.hu'); assert.match(wm.subject, /Üdvözlünk/);
+    assert.deepEqual(wm.from, { name: 'Nyitány', address: 'nyitany@example.hu' }, 'rendszerlevél feladója: Nyitány');
     assert.match(wm.text, /Kedves Tóth Bence/); assert.match(wm.text, /segédként/); assert.match(wm.text, /http:\/\/localhost/);
     assert.ok(!wm.text.includes('bence-jelszo'), 'a jelszó nem kerülhet a levélbe');
     const w1 = mail.__sent.length;
@@ -106,6 +108,7 @@ async function step(name, fn) {
     await mail.idle();
     const m = mail.__sent.at(-1); assert.equal(m.to.address, 'anna@example.hu'); assert.match(m.subject, /Szalagavató/); assert.match(m.text, /22\s400\sFt/);
     assert.equal(m.attachments[0].cid, 'qr@nyitany');
+    assert.equal(m.from.address, 'nyitany@example.hu'); assert.match(m.from.name, /Szalagavató/, 'eseményes levél feladója az esemény neve');
     ev = (await szerk('GET', `/api/events/${E}`)).data;
     const reg = ev.regs.find((x) => x.id === regA);
     assert.equal(reg.guests.length, 2); assert.equal(reg.guests[1].code, r.data.code + '-2');

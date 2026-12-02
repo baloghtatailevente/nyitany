@@ -44,7 +44,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_SECURE: ${SMTP_SECURE:-}
-      MAIL_FROM: ${MAIL_FROM:-Nyitány <nyitany@localhost>}
+      MAIL_FROM: ${MAIL_FROM:-nyitany@localhost}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       # A levelekben szereplő linkek címe. Üresen: https://DOMAIN, ha az meg van adva, különben a böngésző címe.

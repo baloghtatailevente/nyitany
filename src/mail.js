@@ -6,7 +6,11 @@ const { ft, huDate } = require('./util');
 
 const SMTP_HOST = process.env.SMTP_HOST || '';
 const SMTP_PORT = Number(process.env.SMTP_PORT || 587);
-const MAIL_FROM = process.env.MAIL_FROM || 'Nyitány <nyitany@localhost>';
+const MAIL_FROM = process.env.MAIL_FROM || 'nyitany@localhost';
+// A MAIL_FROM-ból csak a címet használjuk; a feladó neve eseményes levélnél az esemény neve, rendszerlevélnél „Nyitány”.
+const FROM_ADDRESS = (MAIL_FROM.match(/<([^>]+)>/) || [, MAIL_FROM])[1].trim();
+const SYSTEM_NAME = 'Nyitány';
+const sender = (name) => ({ name: String(name || '').replace(/[\r\n]+/g, ' ').trim() || SYSTEM_NAME, address: FROM_ADDRESS });
 
 let transport = null;
 const testSent = [];
@@ -89,7 +93,7 @@ ${many ? `<div style="margin-bottom:8px;font-weight:bold">${i + 1}. belépő</di
 <div style="padding:22px 24px;font-size:15px;line-height:1.6">${esc(text).replace(/\n/g, '<br>')}
 ${note}${boxes}</div></div></body></html>`;
     await transport.sendMail({
-      from: MAIL_FROM,
+      from: sender(eventName),
       to: { name: guest.name, address: row.to_email },
       subject,
       text: `${text}\n\n${many ? 'Belépőkódok: ' : 'Belépőkód: '}${passes.map((p) => p.code).join(', ')}`,
@@ -166,7 +170,7 @@ Ha nem számítottál erre a levélre, nyugodtan hagyd figyelmen kívül.`;
 <p style="margin:24px 0 0;text-align:center"><a href="${esc(loginUrl)}" style="display:inline-block;background:#7a1f3d;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:bold">Belépés</a></p>
 </div></div></body></html>`;
   queue([async () => {
-    try { await transport.sendMail({ from: MAIL_FROM, to: { name, address: email }, subject, text, html }); }
+    try { await transport.sendMail({ from: sender(SYSTEM_NAME), to: { name, address: email }, subject, text, html }); }
     catch (err) { console.error('Üdvözlő e-mail hiba:', err.message); }
   }]);
   return true;
