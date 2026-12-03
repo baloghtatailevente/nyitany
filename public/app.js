@@ -824,8 +824,8 @@ ${p ? `<button class="ghost sm" data-act="sync" ${S.syncing ? 'disabled' : ''}>$
 }
 function checkV(e) {
   return offBar() + `<div class="ckbox">
-<div class="scanpane">${camV()}
-<div id="scanres" aria-live="polite">${scanV()}</div>
+<div class="scanpane"><div class="scanstage ${camOK() ? 'full' : ''}">${camV()}
+<div id="scanres" aria-live="polite">${scanV()}</div></div>
 ${camOK() ? '<p class="sub">Tartsd a vendég QR-kódját a keretbe. Felismeréskor a rendszer pittyen és belépteti.</p><div class="camrow"><label class="filelbl"><input type="file" id="qrfile" accept="image/*" capture="environment" hidden>Beolvasás fotóról</label></div>' : ''}</div>
 <div><div class="panel" id="ckc">${ckCount(e)}</div>
 <p class="or" style="margin:18px 0 12px">vagy keresés kézzel</p>
@@ -951,6 +951,16 @@ async function doCheckin(code) {
     updCheck();
   } catch (e) { toast(e.message); }
 }
+/** Telefonon és tableten a beléptetés kamerája a menüsor alatt kitölti a képernyőt. */
+const scanFull = () => window.matchMedia && window.matchMedia('(max-width:1024px)').matches;
+function fitScan() {
+  const st = $('.scanstage.full');
+  if (!st) return;
+  if (!scanFull() || !document.body.classList.contains('scanfull')) { st.style.height = ''; return; }
+  const top = st.getBoundingClientRect().top + window.scrollY;
+  st.style.height = Math.max(320, Math.round(window.innerHeight - top)) + 'px';
+}
+window.addEventListener('resize', () => fitScan());
 function updCheck() {
   const a = $('#scanres');
   if (a) {
@@ -958,7 +968,7 @@ function updCheck() {
     // telefonon a kamera alatt a válasz a hajtás alá eshet: hozzuk a képernyőre
     if (S.scan && narrow()) {
       const r = a.getBoundingClientRect();
-      if (r.bottom > window.innerHeight || r.top < 0) a.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (r.bottom > window.innerHeight || r.top < 0) a.scrollIntoView({ block: a.closest('.scanstage.full') ? 'end' : 'center', behavior: 'smooth' });
     }
   }
   // Csak akkor írjuk újra a listát, ha tényleg változott. A 15 másodperces háttérfrissítés
@@ -1465,6 +1475,8 @@ function render() {
       mid.scrollLeft += br.left - mr.left - Math.max(0, (mid.clientWidth - br.width) / 2);
     }
   }
+  document.body.classList.toggle('scanfull', S.view === 'event' && S.tab === 'belep');
+  fitScan();
   setHash(); qr(); attachCam(); maybeCam();
 }
 

@@ -340,6 +340,28 @@ tbody tr:last-child td{border-bottom:0}
 .sr-warn{background:var(--warnb);border-color:var(--warn);color:var(--warn)}
 .sr-bad{background:var(--badb);border-color:var(--bad);color:var(--bad)}
 .sr span{color:var(--ink);font-size:14px}
+.scanstage{display:grid;gap:14px}
+/* telefonon és tableten a beléptetés kamerája a menüsor alatt kitölti a képernyőt (a magasságot a fitScan számolja);
+   a visszajelzés a kép alján, teli színnel; az eseményfejléc ilyenkor nem kell */
+@media(max-width:1024px){
+  .scanfull .ctx{display:none}
+  .scanfull .pad{padding-top:0}
+  .scanfull .ckbox{grid-template-columns:minmax(0,1fr);gap:20px}
+  .scanfull .scanpane{position:static}
+  .scanstage.full{position:relative;display:block;margin-inline:calc(-1 * var(--gut));min-height:320px;background:#0c0c0c;overflow:hidden}
+  .scanstage.full .cam{position:absolute;inset:0;aspect-ratio:auto;max-height:none;border:0}
+  .scanstage.full .cam .frame::before{width:min(62vmin,420px)}
+  .scanstage.full .camlbl{top:0;bottom:auto;padding:10px max(14px,var(--gut));background:linear-gradient(rgba(0,0,0,.6),transparent)}
+  .scanstage.full #scanres{position:absolute;left:0;right:0;bottom:0;z-index:2}
+  .scanstage.full .sr{border:0;padding:16px max(16px,var(--gut)) calc(16px + env(safe-area-inset-bottom));gap:4px;color:#fff;box-shadow:0 -8px 30px rgba(0,0,0,.25);animation:srup .25s ease-out}
+  .scanstage.full .sr b{font-size:22px;line-height:1.2}
+  .scanstage.full .sr span{color:rgba(255,255,255,.92);font-size:15px}
+  .scanstage.full .sr-ok{background:#1f8a4c}
+  .scanstage.full .sr-warn{background:#b7791f}
+  .scanstage.full .sr-bad{background:#c81e3a}
+}
+@keyframes srup{from{transform:translateY(100%)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){.scanstage.full .sr{animation:none}}
 .or{display:flex;align-items:center;gap:12px;color:var(--mut);font-size:11px;letter-spacing:.09em;text-transform:uppercase;font-weight:600;margin:0}
 .or::after{content:"";flex:1;border-top:1px solid var(--line)}
 
