@@ -289,8 +289,21 @@ tbody tr:last-child td{border-bottom:0}
 .tb.full .core span{color:var(--ink);font-weight:600}
 .tb.sel .core{border-color:var(--red);border-width:2px}
 .tb.over .core,.tcard.over{background:var(--blush);border-color:var(--red)}
-.st{position:absolute;width:14px;height:14px;border-radius:50%;transform:translate(-50%,-50%);border:1px solid var(--line2);background:var(--bg)}
-.st.f{background:var(--ink);border-color:var(--ink)}
+.st{position:absolute;width:14px;height:14px;border-radius:50%;transform:translate(-50%,-50%);border:1px solid var(--line2);background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:600;line-height:1;color:var(--mut);font-variant-numeric:tabular-nums;cursor:pointer;letter-spacing:-.02em}
+.st:hover{border-color:var(--ink)}
+.st.plain{width:14px!important;height:14px!important;cursor:inherit}
+.st.plain:not(.f):hover{border-color:var(--line2)}
+.st.f{background:var(--ink);border-color:var(--ink);color:var(--bg);cursor:grab}
+.st.on,.st.over{background:var(--red);border-color:var(--red);color:#fff;box-shadow:0 0 0 3px var(--blush)}
+.seatlist{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:0 24px}
+.seatlist li{display:flex;align-items:center;gap:8px;min-height:36px;border-bottom:1px solid var(--line)}
+.seatlist li .gc{margin:0}
+.seatlist li.free{color:var(--mut)}
+.seatlist li>button:not(.link){background:none;border:0;color:var(--mut);cursor:pointer;font-size:16px;min-width:28px;min-height:28px;margin-left:auto}
+.seatlist li>button:not(.link):hover{color:var(--red)}
+.sno{min-width:2.2em;color:var(--mut);font-variant-numeric:tabular-nums;font-size:13px}
+.snsel{width:auto;min-width:0;max-width:7.5em;padding:2px 4px;min-height:28px;font-size:13px}
+.tcard li .nm{flex:1;min-width:0}
 .tpanel{margin-top:20px}
 .tcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:24px 28px}
 .tcard{border-top:1px solid var(--ink);padding:10px 0 4px;background:var(--bg)}
@@ -577,6 +590,7 @@ a.ghost,a.btn{text-decoration:none}
 }
 @media screen and (max-width:767px){
   input,select,textarea{font-size:16px}
+  .snsel{font-size:16px;max-width:8.5em}
   .wrap{padding-inline:14px}
   .pad{padding-block:20px 48px}
   .mp{padding:14px 12px}

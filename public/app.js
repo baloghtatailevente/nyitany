@@ -137,7 +137,10 @@ const AREAS = [
 const permTxt = (p) => (p.length === AREAS.length ? 'mindenhez' : p.map((k) => (AREAS.find((a) => a[0] === k) || [k, k])[1].toLowerCase()).join(', '));
 const findR = (e, id) => e.regs.find((r) => r.id === id);
 const findG = (e, id) => { for (const r of e.regs) { const g = r.guests.find((x) => x.id === id); if (g) return { g, r }; } return {}; };
-const occupants = (e, tid) => e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests).filter((g) => g.tb === tid);
+const occupants = (e, tid) => e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests).filter((g) => g.tb === tid).sort((a, b) => (a.sn || 99) - (b.sn || 99));
+/** A vendég helye szövegként: „Asztal 3, 5. szék” (szék nélkül csak az asztal neve). */
+const placeOf = (e, g) => { const t = e.tables.find((x) => x.id === g.tb); return t ? t.name + (g.sn && seatsOn(e) ? `, ${g.sn}. szék` : '') : ''; };
+const seatTxt = (table, seat) => (table ? 'Asztal: ' + table + (seat ? `, ${seat}. szék` : '') : 'Még nincs asztala');
 /** Hány darab vehető még ebből a jegytípusból. null = nincs külön keret. */
 function ttLeft(e, ttId, excludeRegId) {
   const t = tt(e, ttId);
@@ -164,7 +167,7 @@ function qr() {
 }
 function vars(e, r, g) {
   const isB = r.guests[0] === g, tot = total(e, r), pd = paid(r);
-  const tbs = [...new Set((isB ? r.guests : [g]).map((x) => e.tables.find((t) => t.id === x.tb)?.name).filter(Boolean))];
+  const tbs = isB ? [...new Set(r.guests.map((x) => e.tables.find((t) => t.id === x.tb)?.name).filter(Boolean))] : [placeOf(e, g)].filter(Boolean);
   const cnt = [];
   r.guests.forEach((x) => { const n = tt(e, x.t)?.name || '-', c = cnt.find((y) => y.n === n); if (c) c.c++; else cnt.push({ n, c: 1 }); });
   return { 'név': g.n, 'esemény': e.name, 'dátum': dd(e.date) + (e.time ? ', ' + e.time : ''), 'helyszín': e.venue, 'asztal': tbs.length ? tbs.join(', ') : 'az ülésrend még készül',
@@ -245,8 +248,10 @@ ${S.list.length ? `${feat}${rest.length ? `<p class="evsl">Később</p><div clas
 // A Jelentkezések lap a befizetést rögzítőnek is kell; a Beállítások csak az adminé.
 // A fájltárat mindenki látja, aki az eseményhez hozzá van rendelve.
 // A Beállításokban kikapcsolt funkciók (e.off) lapja senkinek nem jelenik meg.
-const FEATS = [['ruhatar', 'Ruhatár', 'kabátok fogasszámmal, a belépő QR-kódjával'], ['kivetito', 'Kivetítő', 'üdvözlő tévé, érkezők, szavazás állása'], ['szavazas', 'Szavazás', 'e-mailes szavazás a vendégeknek'], ['fajl', 'Fájltár', 'közös fájlok a szervezőknek']];
+const FEATS = [['ruhatar', 'Ruhatár', 'kabátok fogasszámmal, a belépő QR-kódjával'], ['kivetito', 'Kivetítő', 'üdvözlő tévé, érkezők, szavazás állása'], ['szavazas', 'Szavazás', 'e-mailes szavazás a vendégeknek'], ['fajl', 'Fájltár', 'közös fájlok a szervezőknek'], ['szek', 'Székre ültetés', 'az asztalon belül konkrét szék minden vendégnek; a beléptetésnél és a kivetítőn is látszik']];
 const featOn = (e, k) => !(e.off || []).includes(k);
+/** Székre ültetés bekapcsolva? Kikapcsolva a székek sehol nem látszanak, az ülésrend csak asztalokkal megy. */
+const seatsOn = (e) => featOn(e, 'szek');
 const tabsFor = (e) => (S.offline ? TABS.filter((t) => t[0] === 'belep') : TABS.filter(([k]) => featOn(e, k) && (k === 'beall' ? e.lvl === 'admin' : k === 'jel' ? can(e, 'jel', 'fiz') : k === 'fajl' ? true : can(e, k))));
 /** A kamerás beolvasás lapjai. */
 const scanTab = () => S.tab === 'belep' || S.tab === 'ruhatar';
@@ -388,7 +393,7 @@ function regV() {
   const ba = e.fields.filter((f) => !['email', 'tel'].includes(f.id) && b.a[f.id]).map((f) => `${h(f.label)}: <b>${f.type === 'checkbox' ? 'Igen' : h(b.a[f.id])}</b>`);
   return `<div class="mhd"><div><h2>${h(b.n)}</h2><p class="sub"><span class="mono">${h(r.code)}</span>, jelentkezett: ${tm(r.t)}${r.source === 'public' ? ', a jelentkezési oldalon' : ''}</p></div>${badge(s)}</div>
 <p style="margin-top:10px;font-size:15px">${h(b.a.email || 'Nincs e-mail cím')}${b.a.tel ? '<br>' + h(b.a.tel) : ''}${ba.length ? '<br>' + ba.join(', ') : ''}<br><small>${r.consent ? 'Adatkezelési hozzájárulás megadva' : 'Nincs rögzített adatkezelési hozzájárulás'}</small></p>
-<h3>Vendégek (${r.guests.length})</h3><div class="scroll"><table class="stack"><thead><tr><th>Név</th><th>Jegy</th><th class="n">Ár</th><th>Asztal</th><th>Kód</th>${F.map((f) => `<th>${h(f.label)}</th>`).join('')}</tr></thead><tbody>${r.guests.map((g) => `<tr><td><b>${h(g.n)}</b>${g.in ? ' <span class="in-ok">bent</span>' : ''}</td><td>${h(tt(e, g.t)?.name || '')}</td><td class="n">${ft(tt(e, g.t)?.price)}</td><td>${h(e.tables.find((t) => t.id === g.tb)?.name || '')}</td><td class="mono">${h(g.code)}</td>${F.map((f) => `<td>${f.type === 'checkbox' ? (g.a[f.id] ? 'Igen' : '') : h(g.a[f.id] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+<h3>Vendégek (${r.guests.length})</h3><div class="scroll"><table class="stack"><thead><tr><th>Név</th><th>Jegy</th><th class="n">Ár</th><th>Asztal</th><th>Kód</th>${F.map((f) => `<th>${h(f.label)}</th>`).join('')}</tr></thead><tbody>${r.guests.map((g) => `<tr><td><b>${h(g.n)}</b>${g.in ? ' <span class="in-ok">bent</span>' : ''}</td><td>${h(tt(e, g.t)?.name || '')}</td><td class="n">${ft(tt(e, g.t)?.price)}</td><td>${h(placeOf(e, g))}</td><td class="mono">${h(g.code)}</td>${F.map((f) => `<td>${f.type === 'checkbox' ? (g.a[f.id] ? 'Igen' : '') : h(g.a[f.id] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
 ${r.sup ? `<p style="margin-top:10px">${h(e.support.name)}: <b>${r.sup} db</b>, ${ft(supTotal(e, r))} <small class="sub">(nem jár vele hely és belépő)</small></p>` : ''}
 <h3>Befizetések</h3><div class="paybar"><i style="width:${tot ? Math.min(100, pd / tot * 100) : 0}%"></i></div><p class="legend"><span>Befizetve: <b>${ft(pd)}</b></span><span>Fizetendő: <b>${ft(tot)}</b></span></p>
 ${r.payments.length ? `<div class="scroll"><table class="stack" style="margin-top:8px"><thead><tr><th>Dátum</th><th>Mód</th><th>Rögzítette</th><th class="n">Összeg</th><th></th></tr></thead><tbody>${r.payments.map((p) => `<tr><td>${tm(p.t)}</td><td>${h(p.method)}</td><td>${h(p.by)}</td><td class="n"><b>${ft(p.amount)}</b></td><td>${cp ? `<button class="link" data-act="paydel" data-id="${p.id}">Törlés</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">Még nem érkezett befizetés.</p>'}
@@ -482,29 +487,63 @@ function unseatList(e) {
     return `<div class="grp"><div class="gh ${S.sel === 'r:' + r.id ? 'on' : ''}" draggable="true" data-drag="r:${r.id}" data-act="sel" data-id="r:${r.id}"><span>${h(r.guests[0].n)} csoport</span><small>${u.length} fő</small></div>${u.map((g) => `<span class="gc ${S.sel === 'g:' + g.id ? 'on' : ''}" draggable="true" data-drag="g:${g.id}" data-act="sel" data-id="g:${g.id}">${h(g.n)}</span>`).join('')}</div>`;
   }).join('') || '<p class="sub">Mindenki helyet kapott.</p>';
 }
+/** Az asztal székei: kerek asztalnál körben, szögletesnél fent balról jobbra, lent jobbról balra (így a sorszám körbe megy). */
 function tbV(e, t) {
   const occ = occupants(e, t.id), n = +t.seats, R = t.shape === 'round', half = Math.ceil(n / 2);
-  const W = R ? 150 : Math.max(170, half * 30 + 36), H = R ? 150 : 112;
+  const sz = n <= 12 ? 22 : n <= 20 ? 18 : 14, gap = sz + 6;
+  const rad = Math.max(64, (n * gap) / (2 * Math.PI));
+  const W = R ? Math.round(2 * rad + sz + 8) : Math.max(170, half * gap + 36), H = R ? W : 112;
+  // aki széket kapott, az a saját székén; akinek (régi adat miatt) nincs, az a maradék székeken
+  const by = new Map(), rest = [];
+  occ.forEach((g) => (g.sn && g.sn <= n && !by.has(g.sn) ? by.set(g.sn, g) : rest.push(g)));
+  for (let i = 1; i <= n && rest.length; i++) if (!by.has(i)) by.set(i, rest.shift());
+  const ce = can(e, 'ules'), on1 = seatsOn(e);
   let seats = '';
   for (let i = 0; i < n; i++) {
     let x, y;
-    if (R) { const a = -Math.PI / 2 + i / n * 2 * Math.PI; x = W / 2 + 62 * Math.cos(a); y = H / 2 + 62 * Math.sin(a); }
-    else { const top = i < half, k = top ? i : i - half, m = top ? half : n - half; x = (W - (m - 1) * 30) / 2 + k * 30; y = top ? 13 : H - 13; }
-    const g = occ[i];
-    seats += `<span class="st ${g ? 'f' : ''}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px"${g ? ` title="${h(g.n)}"` : ''}></span>`;
+    if (R) { const a = -Math.PI / 2 + i / n * 2 * Math.PI; x = W / 2 + rad * Math.cos(a); y = H / 2 + rad * Math.sin(a); }
+    else { const top = i < half, k = top ? i : n - 1 - i, m = top ? half : n - half; x = (W - (m - 1) * gap) / 2 + k * gap; y = top ? 13 : H - 13; }
+    const g = by.get(i + 1), on = g && S.sel === 'g:' + g.id;
+    const xy = `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${sz}px;height:${sz}px`;
+    // székre ültetés nélkül a székek csak a telítettséget mutatják
+    if (!on1) { seats += `<span class="st plain ${g ? 'f' : ''}" style="${xy}"${g ? ` title="${h(g.n)}"` : ''}></span>`; continue; }
+    const lbl = sz >= 18 ? (g ? h(mono(g.n)) : i + 1) : '';
+    seats += `<span class="st ${g ? 'f' : ''} ${on ? 'on' : ''}" data-seat="${i + 1}" data-act="seatat" data-id="${t.id}:${i + 1}" style="${xy}"${ce && g ? ` draggable="true" data-drag="g:${g.id}"` : ''} title="${i + 1}. szék${g ? ': ' + h(g.n) : ', szabad'}">${lbl}</span>`;
   }
   return `<div class="tb ${S.selTable === t.id ? 'sel' : ''} ${occ.length >= n ? 'full' : ''}" data-id="${t.id}" style="left:${t.x}%;top:${t.y}%;width:${W}px;height:${H}px" role="button" tabindex="0" aria-label="${h(t.name)}, ${occ.length} / ${n} fő">${seats}<div class="core ${R ? 'r' : 'q'}"><b>${h(t.name)}</b><span>${occ.length}/${n}</span></div></div>`;
 }
+/** Monogram a széken: „Kiss Anna” → „KA”. */
+const mono = (n) => String(n).trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
+/** Székválasztó egy leültetett vendéghez: a szabad székekre átül, a foglaltra helyet cserél. */
+function seatSel(e, t, g) {
+  const occ = occupants(e, t.id);
+  let o = '';
+  for (let i = 1; i <= +t.seats; i++) { const x = occ.find((y) => y.sn === i); o += `<option value="${i}" ${g.sn === i ? 'selected' : ''}>${i}. szék${x && x !== g ? ' (csere: ' + h(x.n) + ')' : ''}</option>`; }
+  return `<select class="snsel" data-seatof="${g.id}" data-tb="${t.id}" aria-label="${h(g.n)} széke">${g.sn ? '' : '<option value="">–</option>'}${o}</select>`;
+}
+/** Az asztal székei sorban (a kiválasztott asztal paneljén): szabad székre koppintva oda ül a kijelölt vendég. */
+function seatRows(e, t, ce) {
+  const occ = occupants(e, t.id);
+  let out = '';
+  for (let i = 1; i <= +t.seats; i++) {
+    const g = occ.find((y) => y.sn === i);
+    out += g ? `<li><span class="sno">${i}.</span><span class="gc ${S.sel === 'g:' + g.id ? 'on' : ''}" draggable="${ce}" data-drag="g:${g.id}" ${ce ? `data-act="sel" data-id="g:${g.id}"` : ''}>${h(g.n)}</span>${ce ? `<button data-act="unseat" data-id="${g.id}" aria-label="${h(g.n)} levétele">×</button>` : ''}</li>`
+      : `<li class="free"><span class="sno">${i}.</span>${ce ? `<button class="link" data-act="seatat" data-id="${t.id}:${i}" data-seat="${i}">${S.sel ? 'Ide ültetem' : 'szabad'}</button>` : '<small>szabad</small>'}</li>`;
+  }
+  // régi adat: asztalnál ül, de szék nélkül
+  occ.filter((g) => !g.sn).forEach((g) => { out += `<li><span class="sno">–</span><span>${h(g.n)}</span>${ce ? seatSel(e, t, g) : ''}</li>`; });
+  return `<ul class="seatlist">${out}</ul>`;
+}
 function tcardV(e, t, ce) {
   const occ = occupants(e, t.id), free = t.seats - occ.length, opts = e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests).filter((g) => !g.tb);
-  return `<div class="tcard" data-id="${t.id}"><header><b>${h(t.name)}</b><small class="nw">${occ.length}/${t.seats} fő</small></header><ul>${occ.map((g) => `<li><span>${h(g.n)}</span>${ce ? `<button data-act="unseat" data-id="${g.id}" aria-label="${h(g.n)} levétele">×</button>` : ''}</li>`).join('') || '<li><small>Még üres</small></li>'}</ul>${ce && free > 0 && opts.length ? `<select data-addto="${t.id}" aria-label="Vendég hozzáadása: ${h(t.name)}"><option value="">+ Vendég hozzáadása (${free} hely)</option>${opts.map((g) => `<option value="g:${g.id}">${h(g.n)}</option>`).join('')}</select>` : ''}</div>`;
+  return `<div class="tcard" data-id="${t.id}"><header><b>${h(t.name)}</b><small class="nw">${occ.length}/${t.seats} fő</small></header><ul>${occ.map((g) => `<li>${!seatsOn(e) ? '' : ce ? seatSel(e, t, g) : `<span class="sno">${g.sn ? g.sn + '.' : ''}</span>`}<span class="nm">${h(g.n)}</span>${ce ? `<button data-act="unseat" data-id="${g.id}" aria-label="${h(g.n)} levétele">×</button>` : ''}</li>`).join('') || '<li><small>Még üres</small></li>'}</ul>${ce && free > 0 && opts.length ? `<select data-addto="${t.id}" aria-label="Vendég hozzáadása: ${h(t.name)}"><option value="">+ Vendég hozzáadása (${free} hely)</option>${opts.map((g) => `<option value="g:${g.id}">${h(g.n)}</option>`).join('')}</select>` : ''}</div>`;
 }
 function seatV(e) {
   const s = stats(e), ce = can(e, 'ules'), T = S.selTable && e.tables.find((t) => t.id === S.selTable);
   return `<div class="tool"><div class="chips"><button class="chip ${S.seatMode === 'graf' ? 'on' : ''}" data-act="smode" data-id="graf">Grafikus</button><button class="chip ${S.seatMode === 'lista' ? 'on' : ''}" data-act="smode" data-id="lista">Lista</button></div><span class="sub" style="flex:1"><b>${s.seated}</b> / ${s.gs.length} vendég leültetve, ${s.seats} férőhely</span>${ce ? `<button class="ghost" data-act="addtable">+ Új asztal</button><button class="ghost" data-act="autoseat" ${e.tables.length && s.seated < s.gs.length ? '' : 'disabled'}>Automatikus ültetés</button>` : ''}<button class="ghost" data-act="print">Nyomtatható ülésrend</button><button class="ghost" data-act="exportseat">Ülésrend Excelbe</button></div>
 <div class="seat"><aside class="side unseat"><h3>Még nincs helye</h3><input id="sq" type="search" placeholder="Keresés" value="${h(S.sq)}" aria-label="Vendég keresése"><div class="uslist" id="uslist">${unseatList(e)}</div></aside>
-<div>${S.seatMode === 'graf' ? `${S.rEdit ? roomToolbar() : `<div class="hintrow"><p class="hint">Húzd az asztalokat a helyükre. Vendéget vagy egész csoportot a bal oldali listából húzhatsz egy asztalra, vagy koppints rá, majd az asztalra.</p>${ce ? '<button class="ghost sm" data-act="redit">Terem szerkesztése</button>' : ''}</div>`}<div class="roomwrap"><div class="room ${S.rEdit ? `editing tool-${S.rTool}` : ''}" id="room"><svg id="rsvg" class="rsvg" viewBox="0 0 ${RW} ${RH}" preserveAspectRatio="none" aria-label="A terem alaprajza">${roomInner(e)}</svg>${e.tables.map((t) => tbV(e, t)).join('')}</div></div>${S.rEdit ? roomPanel() : ''}
-${T && !S.rEdit ? `<div class="panel tpanel"><div class="sech"><h3>${h(T.name)}</h3><button class="link" data-act="closetb">Bezárás</button></div>${ce ? `<div class="fg"><label><span>Asztal neve</span><input data-f="tbl.${T.id}.name" value="${h(T.name)}"></label><label><span>Férőhely</span><input type="number" min="1" max="40" data-f="tbl.${T.id}.seats" value="${T.seats}"></label></div>` : ''}<div style="margin-top:12px">${occupants(e, T.id).map((g) => `<span class="gc" draggable="true" data-drag="g:${g.id}">${h(g.n)}${ce ? `<button data-act="unseat" data-id="${g.id}" aria-label="Levétel">×</button>` : ''}</span>`).join('') || '<p class="sub">Még senki nem ül itt.</p>'}</div>${ce ? `<div class="mf"><button class="danger" data-act="deltable">Asztal törlése</button></div>` : ''}</div>` : ''}`
+<div>${S.seatMode === 'graf' ? `${S.rEdit ? roomToolbar() : `<div class="hintrow"><p class="hint">Húzd az asztalokat a helyükre. ${seatsOn(e) ? 'Vendéget vagy egész csoportot a bal oldali listából húzhatsz egy asztalra vagy egy konkrét székre, vagy koppints rá, majd a székre. Ha egy ülő vendéget másik székre teszel, és az foglalt, a kettő helyet cserél.' : 'Vendéget vagy egész csoportot a bal oldali listából húzhatsz egy asztalra, vagy koppints rá, majd az asztalra.'}</p>${ce ? '<button class="ghost sm" data-act="redit">Terem szerkesztése</button>' : ''}</div>`}<div class="roomwrap"><div class="room ${S.rEdit ? `editing tool-${S.rTool}` : ''}" id="room"><svg id="rsvg" class="rsvg" viewBox="0 0 ${RW} ${RH}" preserveAspectRatio="none" aria-label="A terem alaprajza">${roomInner(e)}</svg>${e.tables.map((t) => tbV(e, t)).join('')}</div></div>${S.rEdit ? roomPanel() : ''}
+${T && !S.rEdit ? `<div class="panel tpanel"><div class="sech"><h3>${h(T.name)}</h3><button class="link" data-act="closetb">Bezárás</button></div>${ce ? `<div class="fg"><label><span>Asztal neve</span><input data-f="tbl.${T.id}.name" value="${h(T.name)}"></label><label><span>Férőhely</span><input type="number" min="1" max="40" data-f="tbl.${T.id}.seats" value="${T.seats}"></label></div>` : ''}<div style="margin-top:12px">${seatsOn(e) ? seatRows(e, T, ce) : occupants(e, T.id).map((g) => `<span class="gc" draggable="true" data-drag="g:${g.id}">${h(g.n)}${ce ? `<button data-act="unseat" data-id="${g.id}" aria-label="Levétel">×</button>` : ''}</span>`).join('') || '<p class="sub">Még senki nem ül itt.</p>'}</div>${ce ? `<div class="mf"><button class="danger" data-act="deltable">Asztal törlése</button></div>` : ''}</div>` : ''}`
     : `<div class="tcards">${e.tables.map((t) => tcardV(e, t, ce)).join('')}</div>`}</div></div>`;
 }
 // --- terem alaprajza: alakzatok, vonalak, feliratok
@@ -779,14 +818,16 @@ function rProp(el, final) {
 document.addEventListener('input', (x) => { if (x.target.dataset && x.target.dataset.rp && S.rEdit && x.target.type !== 'checkbox') rProp(x.target, false); });
 document.addEventListener('change', (x) => { if (x.target.dataset && x.target.dataset.rp && S.rEdit) rProp(x.target, true); });
 
-async function seatItem(item, tid) {
+/** Ültetés asztalra (szabad székre), vagy egy vendég esetén egy adott székre (seat). */
+async function seatItem(item, tid, seat) {
   const e = ev();
   if (!can(e, 'ules') || !item) return;
   const [k, id] = item.split(':');
+  const one = k === 'g' && seat;
   const ids = k === 'r' ? findR(e, id).guests.filter((g) => g.tb !== tid).map((g) => g.id) : [id];
   if (!ids.length) return;
   S.sel = null; $('#toast').innerHTML = '';
-  try { await api('POST', `/api/events/${e.id}/seat`, { guestIds: ids, tableId: tid }); } catch (err) { toast(err.message); }
+  try { await api('POST', `/api/events/${e.id}/seat`, one ? { guestIds: ids, tableId: tid, seat } : { guestIds: ids, tableId: tid }); } catch (err) { toast(err.message); }
   await loadEv(); render();
 }
 
@@ -818,8 +859,8 @@ function ckRows(e) {
   if (q) L = L.filter(({ g, r }) => plain(g.n + ' ' + g.code + ' ' + r.code).includes(q)).slice(0, 12);
   else L = L.filter((x) => x.g.in).sort((a, b) => (b.g.inT || 0) - (a.g.inT || 0)).slice(0, 8);
   return (q ? '' : '<p class="sub">Legutóbb beléptetve</p>') + (L.map(({ g, r }) => {
-    const rem = Math.max(0, total(e, r) - paid(r)), tb = e.tables.find((t) => t.id === g.tb);
-    return `<div class="ckr"><div class="who"><b>${h(g.n)}</b><small><span class="mono">${h(g.code)}</span>, ${h(tt(e, g.t)?.name || '')}${tb ? ', ' + h(tb.name) : ''}</small>${rem ? `<span class="warnline">Hátralék: ${ft(rem)}</span>` : ''}${g.in ? `<span class="in-ok">Beléptetve ${hhmm(g.inT)}</span>` : ''}</div>${g.in ? (S.offline ? '<span class="sub nw">offline</span>' : `<button class="ghost sm" data-act="ckin" data-id="${g.id}">Visszavonás</button>`) : `<button class="btn sm" data-act="ckin" data-id="${g.id}">Beléptetés</button>`}</div>`;
+    const rem = Math.max(0, total(e, r) - paid(r)), pl = placeOf(e, g);
+    return `<div class="ckr"><div class="who"><b>${h(g.n)}</b><small><span class="mono">${h(g.code)}</span>, ${h(tt(e, g.t)?.name || '')}${pl ? ', ' + h(pl) : ''}</small>${rem ? `<span class="warnline">Hátralék: ${ft(rem)}</span>` : ''}${g.in ? `<span class="in-ok">Beléptetve ${hhmm(g.inT)}</span>` : ''}</div>${g.in ? (S.offline ? '<span class="sub nw">offline</span>' : `<button class="ghost sm" data-act="ckin" data-id="${g.id}">Visszavonás</button>`) : `<button class="btn sm" data-act="ckin" data-id="${g.id}">Beléptetés</button>`}</div>`;
   }).join('') || `<p class="sub" style="padding:12px 0">${q ? 'Nincs ilyen vendég vagy kód.' : 'Még senki nem lépett be.'}</p>`);
 }
 const SCANICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><rect x="7" y="7" width="4" height="4"/><rect x="13" y="13" width="4" height="4"/><path d="M13 7h4v3M7 13v4h3"/></svg>';
@@ -950,7 +991,7 @@ async function doCheckin(code) {
       const lr = OFF().localCheckin(code, op);
       S.pend = OFF().pending();
       S.scan = lr.status === 'nodata' ? { k: 'bad', t: 'Nincs letöltött vendéglista', d: 'Csatlakozz a hálózatra egyszer, hogy a lista a telefonra kerüljön.' }
-        : lr.status === 'ok' ? { k: lr.remaining ? 'warn' : 'ok', t: 'Beléptetve: ' + lr.name, d: [lr.ticket, lr.table ? 'Asztal: ' + lr.table : 'Még nincs asztala', lr.remaining ? 'Figyelem, hátralék: ' + ft(lr.remaining) : '', 'offline rögzítve'].filter(Boolean).join(', ') }
+        : lr.status === 'ok' ? { k: lr.remaining ? 'warn' : 'ok', t: 'Beléptetve: ' + lr.name, d: [lr.ticket, seatTxt(lr.table, lr.seat), lr.remaining ? 'Figyelem, hátralék: ' + ft(lr.remaining) : '', 'offline rögzítve'].filter(Boolean).join(', ') }
         : lr.status === 'already' ? { k: 'warn', t: lr.name + ' már bent van', d: 'Korábban beléptetve: ' + (lr.at ? hhmm(lr.at) : 'ismeretlen időpont') }
         : lr.status === 'cancelled' ? { k: 'bad', t: lr.name + ': lemondott jelentkezés', d: 'Ezzel a kóddal nem lehet belépni.' }
         : { k: 'bad', t: 'Ismeretlen kód: ' + lr.code, d: 'Ez a belépő nem ehhez az eseményhez tartozik.' };
@@ -959,7 +1000,7 @@ async function doCheckin(code) {
       render();
       return;
     }
-    S.scan = r.status === 'ok' ? { k: r.remaining ? 'warn' : 'ok', t: 'Beléptetve: ' + r.name, d: [r.ticket, r.table ? 'Asztal: ' + r.table : 'Még nincs asztala', r.remaining ? 'Figyelem, hátralék: ' + ft(r.remaining) : ''].filter(Boolean).join(', ') }
+    S.scan = r.status === 'ok' ? { k: r.remaining ? 'warn' : 'ok', t: 'Beléptetve: ' + r.name, d: [r.ticket, seatTxt(r.table, r.seat), r.remaining ? 'Figyelem, hátralék: ' + ft(r.remaining) : ''].filter(Boolean).join(', ') }
       : r.status === 'already' ? { k: 'warn', t: r.name + ' már bent van', d: 'Korábban beléptetve: ' + hhmm(r.at) }
       : r.status === 'cancelled' ? { k: 'bad', t: r.name + ': lemondott jelentkezés', d: 'Ezzel a kóddal nem lehet belépni.' }
       : { k: 'bad', t: 'Ismeretlen kód: ' + r.code, d: 'Ez a belépő nem ehhez az eseményhez tartozik.' };
@@ -985,13 +1026,12 @@ function updCheck() {
   // csak új eredménynél írjuk újra, különben az animáció minden frissítéskor újraindulna
   const shown = a && a.firstElementChild ? a.firstElementChild.dataset.sid : '';
   const want = S.scan ? (S.scan.id ? String(S.scan.id) : 'new') : '';
-  if (a && want !== shown) {
-    a.innerHTML = scanV();
-    // telefonon a kamera alatt a válasz a hajtás alá eshet: hozzuk a képernyőre
-    if (S.scan && narrow()) {
-      const r = a.getBoundingClientRect();
-      if (r.bottom > window.innerHeight || r.top < 0) a.scrollIntoView({ block: a.closest('.scanstage.full') ? 'end' : 'center', behavior: 'smooth' });
-    }
+  if (a && want !== shown) a.innerHTML = scanV();
+  // telefonon a kamera alatt a válasz a hajtás alá eshet: hozzuk a képernyőre (a lista frissítése után is,
+  // mert az elmozdíthatja)
+  if (a && S.scan && narrow()) {
+    const r = a.getBoundingClientRect();
+    if (r.bottom > window.innerHeight || r.top < 0) a.scrollIntoView({ block: a.closest('.scanstage.full') ? 'end' : 'center', behavior: 'smooth' });
   }
   // Csak akkor írjuk újra a listát, ha tényleg változott. A 15 másodperces háttérfrissítés
   // különben kicserélné a gombot épp a koppintás alatt, és a beléptetés elveszne.
@@ -1509,9 +1549,9 @@ function printV(e) {
   const nores = e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests).filter((g) => !g.tb);
   const head = `<div class="pr-head"><h1>${h(e.name)}</h1><p>${dd(e.date)}${e.time ? ', ' + h(e.time) : ''} · ${h(e.venue)}</p></div>`;
   const lists = e.tables.map((t) => {
-    const occ = occupants(e, t.id).slice().sort((a, b) => a.n.localeCompare(b.n, 'hu'));
+    const occ = seatsOn(e) ? occupants(e, t.id) : occupants(e, t.id).slice().sort((a, b) => a.n.localeCompare(b.n, 'hu')), so = seatsOn(e);
     return `<section class="pr-tb"><h2>${h(t.name)} <small>${occ.length}/${t.seats} fő</small></h2>
-<table><thead><tr><th>Név</th><th>Jegytípus</th><th>Belépőkód</th><th class="pr-tick">Bejelölve</th></tr></thead><tbody>${occ.map((g) => `<tr><td>${h(g.n)}</td><td>${h(tt(e, g.t)?.name || '')}</td><td class="mono">${h(g.code)}</td><td class="pr-tick"></td></tr>`).join('') || '<tr><td colspan="4"><i>Még üres</i></td></tr>'}</tbody></table></section>`;
+<table><thead><tr>${so ? '<th class="n">Szék</th>' : ''}<th>Név</th><th>Jegytípus</th><th>Belépőkód</th><th class="pr-tick">Bejelölve</th></tr></thead><tbody>${occ.map((g) => `<tr>${so ? `<td class="n">${g.sn || ''}</td>` : ''}<td>${h(g.n)}</td><td>${h(tt(e, g.t)?.name || '')}</td><td class="mono">${h(g.code)}</td><td class="pr-tick"></td></tr>`).join('') || `<tr><td colspan="${so ? 5 : 4}"><i>Még üres</i></td></tr>`}</tbody></table></section>`;
   }).join('');
   const rest = nores.length ? `<section class="pr-tb"><h2>Még nincs helye <small>${nores.length} fő</small></h2>
 <table><thead><tr><th>Név</th><th>Jegytípus</th><th>Belépőkód</th><th class="pr-tick">Bejelölve</th></tr></thead><tbody>${nores.slice().sort((a, b) => a.n.localeCompare(b.n, 'hu')).map((g) => `<tr><td>${h(g.n)}</td><td>${h(tt(e, g.t)?.name || '')}</td><td class="mono">${h(g.code)}</td><td class="pr-tick"></td></tr>`).join('')}</tbody></table></section>` : '';
@@ -1531,14 +1571,18 @@ function doPrint() {
 // ------------------------------------------------------------------ export
 function sheets(e, only) {
   const F = e.fields, act = e.regs;
-  const su = [['Asztal', 'Férőhely', 'Vendég', 'Jegytípus', 'Belépőkód', 'Foglalási kód']];
-  e.tables.forEach((t) => { const o = occupants(e, t.id); if (!o.length) su.push([t.name, +t.seats, '', '', '', '']); o.forEach((g) => { const { r } = findG(e, g.id); su.push([t.name, +t.seats, g.n, tt(e, g.t)?.name || '', g.code, r.code]); }); });
-  act.filter((r) => !r.cancelled).flatMap((r) => r.guests.filter((g) => !g.tb).map((g) => ['Nincs helye', '', g.n, tt(e, g.t)?.name || '', g.code, r.code])).forEach((x) => su.push(x));
+  const su = [['Asztal', 'Férőhely', 'Szék', 'Vendég', 'Jegytípus', 'Belépőkód', 'Foglalási kód']];
+  e.tables.forEach((t) => { const o = occupants(e, t.id); if (!o.length) su.push([t.name, +t.seats, '', '', '', '', '']); o.forEach((g) => { const { r } = findG(e, g.id); su.push([t.name, +t.seats, g.sn || '', g.n, tt(e, g.t)?.name || '', g.code, r.code]); }); });
+  act.filter((r) => !r.cancelled).flatMap((r) => r.guests.filter((g) => !g.tb).map((g) => ['Nincs helye', '', '', g.n, tt(e, g.t)?.name || '', g.code, r.code])).forEach((x) => su.push(x));
+  // székre ültetés nélkül nincs Szék oszlop
+  const noSeat = (rows, i) => { if (!seatsOn(e)) rows.forEach((r) => r.splice(i, 1)); return rows; };
+  noSeat(su, 2);
   if (only) return { 'Ülésrend': su };
   const s1 = [['Kód', 'Foglaló', 'E-mail', 'Telefon', 'Létszám', `${e.support.name} (db)`, 'Fizetendő (Ft)', 'Befizetve (Ft)', 'Hátralék (Ft)', 'Állapot', 'Jelentkezett']];
   act.forEach((r) => { const b = r.guests[0] || { a: {} }, tot = total(e, r), pd = paid(r); s1.push([r.code, b.n, b.a.email || '', b.a.tel || '', r.guests.length, r.sup || 0, tot, pd, r.cancelled ? 0 : Math.max(0, tot - pd), STL[st(e, r)], new Date(r.t).toLocaleString('hu-HU')]); });
-  const s2 = [['Belépőkód', 'Név', 'Jegytípus', 'Ár (Ft)', 'Asztal', 'Beléptetve', 'Foglaló', 'Állapot', ...F.map((f) => f.label)]];
-  act.forEach((r) => r.guests.forEach((g) => s2.push([g.code, g.n, tt(e, g.t)?.name || '', tt(e, g.t)?.price || 0, e.tables.find((t) => t.id === g.tb)?.name || '', g.in ? hhmm(g.inT) || 'Igen' : '', r.guests[0].n, STL[st(e, r)], ...F.map((f) => (f.type === 'checkbox' ? (g.a[f.id] ? 'Igen' : '') : g.a[f.id] || ''))])));
+  const s2 = [['Belépőkód', 'Név', 'Jegytípus', 'Ár (Ft)', 'Asztal', 'Szék', 'Beléptetve', 'Foglaló', 'Állapot', ...F.map((f) => f.label)]];
+  act.forEach((r) => r.guests.forEach((g) => s2.push([g.code, g.n, tt(e, g.t)?.name || '', tt(e, g.t)?.price || 0, e.tables.find((t) => t.id === g.tb)?.name || '', g.tb && g.sn ? g.sn : '', g.in ? hhmm(g.inT) || 'Igen' : '', r.guests[0].n, STL[st(e, r)], ...F.map((f) => (f.type === 'checkbox' ? (g.a[f.id] ? 'Igen' : '') : g.a[f.id] || ''))])));
+  noSeat(s2, 5);
   const s3 = [['Foglalási kód', 'Foglaló', 'Dátum', 'Összeg (Ft)', 'Mód', 'Rögzítette']];
   act.forEach((r) => r.payments.forEach((p) => s3.push([r.code, r.guests[0].n, new Date(p.t).toLocaleString('hu-HU'), p.amount, p.method, p.by])));
   const gs = act.filter((r) => !r.cancelled).flatMap((r) => r.guests), s4 = [['Jegytípus', 'Ár (Ft)', 'Eladva (db)', 'Érték (Ft)']];
@@ -1793,9 +1837,21 @@ async function onAct(a, id, b, x) {
     case 'rreset-ok': closeM(); rPush(); S.rItems = clone(DEF_ROOM); S.rSel = null; rSave(); render(); return;
     case 'smode': await rLeave(); S.seatMode = id; S.selTable = null; try { localStorage.setItem('nyitany-seatmode', id); } catch (_) {} render(); return;
     case 'sel': {
+      const was = S.sel;
       S.sel = S.sel === id ? null : id;
-      const l = $('#uslist'); if (l) { const sc = l.scrollTop; l.innerHTML = unseatList(e); l.scrollTop = sc; }
-      if (S.sel) toast('Most koppints arra az asztalra, ahová ülteted');
+      // ülő vendég kijelölése a rajzon és a panelen is látszik: ott teljes újrarajzolás kell
+      const seated = (v) => v && v.startsWith('g:') && findG(e, v.slice(2)).g?.tb;
+      if (seated(was) || seated(S.sel)) render();
+      else { const l = $('#uslist'); if (l) { const sc = l.scrollTop; l.innerHTML = unseatList(e); l.scrollTop = sc; } }
+      if (S.sel) toast(!seatsOn(e) ? 'Most koppints arra az asztalra, ahová ülteted' : seated(S.sel) ? 'Most koppints arra a székre, ahová átülteted (foglalt széknél helyet cserélnek)' : 'Most koppints arra az asztalra vagy székre, ahová ülteted');
+      return;
+    }
+    case 'seatat': {
+      // szék a rajzon vagy a panelen: kijelölt vendéget ide ültet; különben az ülőt kijelöli, az üreset megnyitja
+      const [tid, sn] = id.split(':'), g = occupants(e, tid).find((y) => y.sn === +sn);
+      if (S.sel) { await seatItem(S.sel, tid, +sn); return; }
+      if (g && can(e, 'ules')) { S.sel = 'g:' + g.id; S.selTable = tid; render(); toast('Most koppints arra a székre, ahová átülteted (foglalt széknél helyet cserélnek)'); return; }
+      S.selTable = tid; render();
       return;
     }
     case 'unseat': await api('POST', `/api/events/${e.id}/seat`, { guestIds: [id], tableId: null }); await loadEv(); render(); return;
@@ -1888,7 +1944,7 @@ async function setF(el) {
     if (f === 'mp') { S.mp = v; updMailPrev(e); return; }
     if (f === 'scr.msgs') { await api('PATCH', `/api/events/${e.id}/screen`, { msgs: String(v).split('\n').map((x) => x.trim()).filter(Boolean) }); toast('Üzenetek mentve'); return refresh(); }
     if (f === 'scr.names') { await api('PATCH', `/api/events/${e.id}/screen`, { names: !!v }); toast('Mentve'); return refresh(); }
-    if (p[0] === 'feat') { const off = (e.off || []).filter((k) => k !== p[1]).concat(v ? [] : [p[1]]); await api('PATCH', `/api/events/${e.id}`, { featuresOff: off }); toast(v ? 'Bekapcsolva' : 'Kikapcsolva, a lap eltűnt a menüből'); return refresh(); }
+    if (p[0] === 'feat') { const off = (e.off || []).filter((k) => k !== p[1]).concat(v ? [] : [p[1]]); await api('PATCH', `/api/events/${e.id}`, { featuresOff: off }); toast(v ? 'Bekapcsolva' : p[1] === 'szek' ? 'Kikapcsolva: az ülésrend csak asztalokkal megy, a székek nem látszanak' : 'Kikapcsolva, a lap eltűnt a menüből'); return refresh(); }
     if (EVMAP[f]) await api('PATCH', `/api/events/${e.id}`, { [EVMAP[f]]: ['cap', 'days', 'supportPrice'].includes(p[1]) ? Number(v) : v });
     else if (p[0] === 'tt') await api('PATCH', `/api/tickets/${p[1]}`, { [p[2]]: p[2] === 'price' ? Number(v) : p[2] === 'quota' ? (String(v).trim() === '' ? null : Number(v)) : v });
     else if (p[0] === 'fld') await api('PATCH', `/api/events/${e.id}/fields/${encodeURIComponent(p[1])}`, { [p[2]]: p[2] === 'opts' ? v.split(',').map((s) => s.trim()).filter(Boolean) : v });
@@ -1919,6 +1975,7 @@ document.addEventListener('change', async (x) => {
   }
   if (el.dataset.f) return setF(el);
   if (el.dataset.addto) { if (el.value) seatItem(el.value, el.dataset.addto); return; }
+  if (el.dataset.seatof) { if (el.value) seatItem('g:' + el.dataset.seatof, el.dataset.tb, +el.value); return; }
   if (el.dataset.perm) {
     const uid = el.dataset.perm.split(':')[0];
     const perms = [...document.querySelectorAll(`[data-perm^="${uid}:"]:checked`)].map((c) => c.dataset.perm.split(':')[1]);
@@ -1968,7 +2025,7 @@ document.addEventListener('keydown', async (x) => {
 function tableClick(tid) { if (S.sel) { seatItem(S.sel, tid); return; } S.selTable = S.selTable === tid ? null : tid; render(); }
 let drag = null;
 document.addEventListener('pointerdown', (x) => {
-  const t = x.target.closest('.tb'); if (!t || x.button > 0) return;
+  const t = x.target.closest('.tb'); if (!t || x.button > 0 || x.target.closest('.st[data-seat]')) return;
   const room = t.closest('.room');
   drag = { el: t, id: t.dataset.id, rr: room.getBoundingClientRect(), sx: x.clientX, sy: x.clientY, moved: false, edit: can(ev(), 'ules') };
   try { t.setPointerCapture(x.pointerId); } catch (_) {}
@@ -1991,14 +2048,24 @@ document.addEventListener('pointerup', async () => {
 });
 document.addEventListener('pointercancel', () => { drag = null; });
 document.addEventListener('dragstart', (x) => { const c = x.target.closest && x.target.closest('[data-drag]'); if (c) { x.dataTransfer.setData('text/plain', c.dataset.drag); x.dataTransfer.effectAllowed = 'move'; } });
-document.addEventListener('dragover', (x) => { const t = x.target.closest && x.target.closest('.tb,.tcard,.unseat'); if (t) { x.preventDefault(); t.classList.add('over'); } });
+document.addEventListener('dragover', (x) => {
+  const t = x.target.closest && x.target.closest('.tb,.tcard,.unseat'); if (!t) return;
+  x.preventDefault(); t.classList.add('over');
+  // a szék, amire épp ráhúzták, külön is kiemelve
+  const st = x.target.closest('.st');
+  document.querySelectorAll('.st.over').forEach((n) => { if (n !== st) n.classList.remove('over'); });
+  if (st) st.classList.add('over');
+});
+document.addEventListener('dragend', () => document.querySelectorAll('.st.over,.tb.over').forEach((n) => n.classList.remove('over')));
 document.addEventListener('dragleave', (x) => { const t = x.target.closest && x.target.closest('.tb,.tcard'); if (t && !t.contains(x.relatedTarget)) t.classList.remove('over'); });
 document.addEventListener('drop', async (x) => {
   const t = x.target.closest && x.target.closest('.tb,.tcard,.unseat'); if (!t) return;
   x.preventDefault();
   const it = x.dataTransfer.getData('text/plain');
   if (t.classList.contains('unseat')) { const [k, gid] = it.split(':'); if (k === 'g' && findG(ev(), gid).g?.tb) { try { await api('POST', `/api/events/${ev().id}/seat`, { guestIds: [gid], tableId: null }); } catch (err) { toast(err.message); } await loadEv(); render(); } return; }
-  seatItem(it, t.dataset.id);
+  const st = t.classList.contains('tb') && x.target.closest('.st');
+  t.classList.remove('over');
+  seatItem(it, t.dataset.id, st && st.dataset.seat ? +st.dataset.seat : undefined);
 });
 
 // fájltár: fájlok behúzása a gépről, és áthelyezés húzással (fájl/mappa egy mappára vagy az útvonalra)
@@ -2046,7 +2113,7 @@ function evFromCache(c) {
     staff: [], fields: [], log: [], sent: [], tts, tables,
     regs: c.guests.map((g) => ({
       id: 'c' + g.id, code: g.code, t: Date.now(), consent: true, cancelled: !!g.c, source: 'staff', payments: [],
-      guests: [{ id: g.id, code: g.code, n: g.n, t: (tts.find((t) => t.name === g.tn) || { id: 't0' }).id, a: {}, tb: (tables.find((t) => t.name === g.tb) || {}).id || null, in: !!g.in, inT: g.inT }],
+      guests: [{ id: g.id, code: g.code, n: g.n, t: (tts.find((t) => t.name === g.tn) || { id: 't0' }).id, a: {}, tb: (tables.find((t) => t.name === g.tb) || {}).id || null, sn: g.sn || null, in: !!g.in, inT: g.inT }],
     })),
   };
 }

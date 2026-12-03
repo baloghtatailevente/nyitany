@@ -124,6 +124,7 @@ async function call(m, p, b) {
   await tv.waitForSelector('.layer.on .gname >> text=Próba Vendég', { timeout: 8000 });
   await tv.waitForTimeout(1200);
   assert.equal(await tv.locator('.map .tb.me').count(), 1, 'az asztal ki van emelve');
+  assert.match(await tv.textContent('.layer.on .tbl em'), /1\. szék/, 'a próbavendég széke is látszik');
   await tv.screenshot({ path: `${SHOTS}/tv-belep.png` });
   ok('beléptetés kivetítő: név, asztal, kiemelt asztal a teremben');
   // egy társaság: aki az épp kint lévő foglaló után lép be, ugyanahhoz az üdvözléshez adódik hozzá
@@ -137,7 +138,9 @@ async function call(m, p, b) {
   assert.equal((await tv.textContent(`#${layer} .gname`)).trim(), 'Nagy Lili+ 1 fő', 'egy név és a többiek létszáma');
   await call('POST', `/api/events/${eid}/checkin`, { code: lilik[2].code });
   await tv.waitForSelector(`#${layer}.on .gname .more >> text=+ 2 fő`, { timeout: 6000 });
-  assert.match(await tv.textContent(`#${layer} .tbl span`), /Az asztal(otok|aitok)/);
+  assert.match(await tv.textContent(`#${layer} .tbl span`), /A helyetek|Az asztal(otok|aitok)/);
+  // ha van székük, a szék is kiíródik, és a rajzon is ki van emelve
+  if (lilik.some((g) => g.tb)) { assert.match(await tv.textContent(`#${layer} .tbl`), /\d+\. szék/); assert.ok(await tv.locator(`#${layer} .map .seat.on`).count() >= 1, 'a szék ki van emelve'); }
   await tv.screenshot({ path: `${SHOTS}/tv-tarsasag.png` });
   ok('egy foglalás tagjai egy üdvözlésben');
 

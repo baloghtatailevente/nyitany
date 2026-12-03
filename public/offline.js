@@ -43,7 +43,7 @@
         const total = r.guests.reduce((s, g) => s + ((e.tts.find((t) => t.id === g.t) || {}).price || 0), 0);
         const paid = r.payments.reduce((s, p) => s + p.amount, 0);
         const rem = r.cancelled ? 0 : Math.max(0, total - paid);
-        for (const g of r.guests) guests.push({ id: g.id, code: g.code, n: g.n, tn: tn(g.t), tb: tbn(g.tb), rem, c: !!r.cancelled, in: !!g.in, inT: g.inT || null });
+        for (const g of r.guests) guests.push({ id: g.id, code: g.code, n: g.n, tn: tn(g.t), tb: tbn(g.tb), sn: g.tb && !(e.off || []).includes('szek') ? g.sn || null : null, rem, c: !!r.cancelled, in: !!g.in, inT: g.inT || null });
       }
       put(K.ev(e.id), { id: e.id, name: e.name, date: e.date, time: e.time, venue: e.venue, lvl: e.lvl, at: Date.now(), guests });
     },
@@ -60,7 +60,7 @@
       if (!e) return { status: 'nodata', code: c };
       const g = e.guests.find((x) => norm(x.code) === c);
       if (!g) return { status: 'unknown', code: c, offline: true };
-      const base = { name: g.n, code: g.code, ticket: g.tn, table: g.tb || null, offline: true };
+      const base = { name: g.n, code: g.code, ticket: g.tn, table: g.tb || null, seat: g.tb ? g.sn || null : null, offline: true };
       if (g.c) return { status: 'cancelled', ...base };
       if (g.in) return { status: 'already', ...base, at: g.inT };
       const at = Date.now();

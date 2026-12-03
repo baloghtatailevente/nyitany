@@ -158,10 +158,38 @@ async function step(name, fn) {
     assert.equal(ev.regs.find((x) => x.id === regA).guests.every((g) => g.tb === tb.id), true);
     assert.equal((await szerk('POST', `/api/events/${E}/seat`, { guestIds: [reg.guests[1].id], tableId: null })).status, 200);
   });
+  await step('ülésrend székenként: adott szék, foglalt szék, csere, kevesebb szék', async () => {
+    const reg = ev.regs.find((x) => x.id === regA), [a, b] = reg.guests;
+    const tb = ev.tables.find((t) => t.shape === 'round');
+    const seatOf = async (gid) => { ev = (await szerk('GET', `/api/events/${E}`)).data; return ev.regs.flatMap((r) => r.guests).find((g) => g.id === gid); };
+    const ga = await seatOf(a.id); assert.equal(ga.tb, tb.id); assert.ok(ga.sn >= 1 && ga.sn <= 2, 'asztalra ültetve széket is kap');
+    assert.equal((await seatOf(b.id)).sn, null, 'levéve nincs széke');
+    assert.equal((await szerk('PATCH', `/api/tables/${tb.id}`, { seats: 4 })).status, 200);
+    assert.equal((await szerk('POST', `/api/events/${E}/seat`, { guestIds: [b.id], tableId: tb.id, seat: 4 })).status, 200);
+    assert.equal((await seatOf(b.id)).sn, 4);
+    // aki még nem ül sehol, az foglalt székre nem ülhet
+    let r = await szerk('POST', `/api/events/${E}/seat`, { guestIds: [pubReg.guests[0].id], tableId: tb.id, seat: 4 });
+    assert.equal(r.status, 400); assert.match(r.data.error, /foglalt/);
+    r = await szerk('POST', `/api/events/${E}/seat`, { guestIds: [a.id], tableId: tb.id, seat: 5 });
+    assert.equal(r.status, 400); assert.match(r.data.error, /4 szék/);
+    assert.equal((await szerk('POST', `/api/events/${E}/seat`, { guestIds: [a.id, b.id], tableId: tb.id, seat: 1 })).status, 400);
+    // ülő vendég foglalt székre: helyet cserélnek
+    assert.equal((await szerk('POST', `/api/events/${E}/seat`, { guestIds: [a.id], tableId: tb.id, seat: 4 })).status, 200);
+    assert.equal((await seatOf(a.id)).sn, 4); assert.equal((await seatOf(b.id)).sn, ga.sn);
+    // asztalra szék nélkül: a már ott ülő marad a helyén
+    assert.equal((await szerk('POST', `/api/events/${E}/seat`, { guestIds: [a.id, b.id], tableId: tb.id })).status, 200);
+    assert.equal((await seatOf(a.id)).sn, 4);
+    // kevesebb szék: aki a megszűnő széken ült, szabad széket kap
+    assert.equal((await szerk('PATCH', `/api/tables/${tb.id}`, { seats: 2 })).status, 200);
+    const sa = (await seatOf(a.id)).sn, sb = (await seatOf(b.id)).sn;
+    assert.ok(sa >= 1 && sa <= 2 && sb >= 1 && sb <= 2 && sa !== sb, `székek: ${sa}, ${sb}`);
+    assert.equal((await szerk('POST', `/api/events/${E}/seat`, { guestIds: [b.id], tableId: null })).status, 200);
+    assert.equal((await seatOf(b.id)).sn, null);
+  });
   await step('beléptetés QR-kóddal: rendben, már bent, ismeretlen', async () => {
     const g = ev.regs.find((x) => x.id === regA).guests[0];
     let r = await belep('POST', `/api/events/${E}/checkin`, { code: ' ' + g.code.toLowerCase() + ' ' });
-    assert.equal(r.data.status, 'ok'); assert.equal(r.data.remaining, 0); assert.ok(r.data.table);
+    assert.equal(r.data.status, 'ok'); assert.equal(r.data.remaining, 0); assert.ok(r.data.table); assert.ok(r.data.seat >= 1, 'a beléptetés a széket is megmondja');
     r = await belep('POST', `/api/events/${E}/checkin`, { code: g.code });
     assert.equal(r.data.status, 'already');
     r = await belep('POST', `/api/events/${E}/checkin`, { code: 'NY-XXXXX-9' });
@@ -681,6 +709,36 @@ async function step(name, fn) {
     assert.match(b.log[0].x, /Kikapcsolva: Ruhatár, Fájltár/);
     assert.equal((await admin('PATCH', `/api/events/${E}`, { featuresOff: [] })).status, 200);
     assert.deepEqual((await admin('GET', `/api/events/${E}`)).data.off, []);
+    // székre ültetés kikapcsolva: a beléptetés nem mondja meg a széket, visszakapcsolva újra igen (a szék megmaradt)
+    const g = (await admin('GET', `/api/events/${E}`)).data.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests).find((x) => x.tb && x.sn);
+    assert.ok(g, 'van leültetett vendég székkel');
+    assert.equal((await admin('PATCH', `/api/events/${E}`, { featuresOff: ['szek'] })).status, 200);
+    assert.match((await admin('GET', `/api/events/${E}`)).data.log[0].x, /Kikapcsolva: Székre ültetés/);
+    let ck = await admin('POST', `/api/events/${E}/checkin`, { code: g.code });
+    assert.ok(ck.data.table); assert.equal(ck.data.seat, null);
+    assert.equal((await admin('PATCH', `/api/events/${E}`, { featuresOff: [] })).status, 200);
+    ck = await admin('POST', `/api/events/${E}/checkin`, { code: g.code });
+    assert.equal(ck.data.seat, g.sn);
+  });
+  await step('automatikus ültetés: mindenki széket kap, egy széken egy vendég, a társaság egymás mellett', async () => {
+    const r = await admin('POST', `/api/events/${E}/autoseat`);
+    assert.equal(r.status, 200);
+    const b = (await admin('GET', `/api/events/${E}`)).data;
+    const seated = b.regs.filter((x) => !x.cancelled).flatMap((x) => x.guests).filter((g) => g.tb);
+    assert.ok(seated.length > 0);
+    for (const g of seated) { const t = b.tables.find((x) => x.id === g.tb); assert.ok(g.sn >= 1 && g.sn <= t.seats, `${g.n}: ${g.sn}. szék / ${t.seats}`); }
+    assert.equal(new Set(seated.map((g) => g.tb + ':' + g.sn)).size, seated.length, 'egy széken egy vendég');
+    // egy asztalhoz került társaság egymást követő székeken ül (kerek asztalnál körbe is)
+    for (const reg of b.regs.filter((x) => !x.cancelled)) {
+      const byT = new Map();
+      reg.guests.filter((g) => g.tb).forEach((g) => byT.set(g.tb, [...(byT.get(g.tb) || []), g.sn]));
+      for (const [tid, sns] of byT) {
+        if (sns.length < 2) continue;
+        const n = b.tables.find((x) => x.id === tid).seats, set = new Set(sns);
+        const ok = sns.some((s0) => sns.every((_, k) => set.has(((s0 - 1 + k) % n) + 1)));
+        assert.ok(ok, `${reg.guests[0].n} társasága szétszórva: ${sns.join(', ')}`);
+      }
+    }
   });
   await step('eseménylista összesítői', async () => {
     const l = (await admin('GET', '/api/events')).data; const e = l.find((x) => x.id === E);

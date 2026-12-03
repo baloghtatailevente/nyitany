@@ -78,6 +78,8 @@ h1{text-shadow:0 .04em .5em color-mix(in srgb,var(--bg) 35%,transparent)}
 .tbl{display:grid;gap:.6vh;border-left:.6vw solid var(--sh);padding-left:1.6vw}
 .tbl span{font-size:clamp(13px,1.4vw,26px);font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--mut)}
 .tbl b{font-size:clamp(32px,5vw,110px);font-weight:700;letter-spacing:-.04em;line-height:1}
+.tbl em{font-style:normal;font-size:clamp(22px,3vw,64px);font-weight:600;letter-spacing:-.02em;line-height:1.05;color:var(--sh)}
+.tbl em+b{margin-top:1.2vh}
 .tbl.none b{font-size:clamp(20px,2.4vw,48px);color:var(--mut);font-weight:500;letter-spacing:-.01em}
 .sc-queue{color:var(--mut);font-size:clamp(13px,1.3vw,24px)}
 .map{width:100%;aspect-ratio:16/10;background:var(--panel);border:1px solid var(--line);border-radius:1.2vw;overflow:hidden;backdrop-filter:blur(8px)}
@@ -86,6 +88,10 @@ h1{text-shadow:0 .04em .5em color-mix(in srgb,var(--bg) 35%,transparent)}
 .map .tb circle,.map .tb rect{fill:color-mix(in srgb,var(--ink) 8%,transparent);stroke:color-mix(in srgb,var(--ink) 35%,transparent);stroke-width:2}
 .map .tb text{fill:var(--mut);font-size:26px;font-weight:600;text-anchor:middle;dominant-baseline:central}
 .map .tb.me circle,.map .tb.me rect{fill:var(--sh);stroke:var(--sh)}
+/* a kiemelt asztal székei: a többi halványan, az érkezőké teli színnel (a .tb.me szabálynál erősebb szelektorral) */
+.map .tb.me .seat circle{fill:color-mix(in srgb,var(--ink) 10%,transparent);stroke:color-mix(in srgb,var(--ink) 45%,transparent);stroke-width:2}
+.map .tb.me .seat.on circle{fill:var(--sh);stroke:var(--bg);stroke-width:4}
+.map .tb .seat.on text{fill:var(--bg);font-size:24px;font-weight:700}
 .map .tb.me text{fill:var(--bg);font-size:30px;font-weight:700}
 .map .ring{fill:none!important;stroke:var(--sh);stroke-width:6;transform-box:fill-box;transform-origin:center;animation:ring 1.6s ease-out infinite}
 

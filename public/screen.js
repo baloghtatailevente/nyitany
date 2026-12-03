@@ -59,19 +59,37 @@ function itemSvg(it) {
   if (it.t === 'pen') return `<path d="M${it.pts.map((p) => `${p[0]} ${p[1]}`).join(' L')}" style="${st};fill:none;stroke-linecap:round;stroke-linejoin:round"${da}/>`;
   return `<g transform="rotate(${it.rot || 0} ${it.x} ${it.y})"><text x="${it.x}" y="${it.y}" class="rl" style="font-size:${it.size}px;fill:${pc(it.stroke)};font-weight:${it.bold ? 700 : 500}">${h(it.label)}</text></g>`;
 }
-/** Asztal a rajzon; a felületen 780 px széles terem méreteiből átszámolva. */
-function tableSvg(t, me) {
-  const x = t.x / 100 * RW, y = t.y / 100 * RH, half = Math.ceil(t.seats / 2);
+/** A székek elrendezése ugyanaz, mint az ülésrendnél (public/app.js tbV): kerek asztalnál körben az 1. székkel
+    felül, szögletesnél fent balról jobbra, lent jobbról balra. A méretek a felület pixelében, K-val szorozva. */
+const K = 2.05;
+function seatGeo(n) { const sz = n <= 12 ? 22 : n <= 20 ? 18 : 14, gap = sz + 6; return { sz, gap, rad: Math.max(64, (n * gap) / (2 * Math.PI)) }; }
+function seatXY(t, i) {
+  const n = +t.seats, { gap, rad } = seatGeo(n);
+  if (t.shape === 'round') { const a = -Math.PI / 2 + i / n * 2 * Math.PI; return [rad * Math.cos(a) * K, rad * Math.sin(a) * K]; }
+  const half = Math.ceil(n / 2), top = i < half, k = top ? i : n - 1 - i, m = top ? half : n - half;
+  return [(k - (m - 1) / 2) * gap * K, (top ? -43 : 43) * K];
+}
+/** Asztal a rajzon; a felületen 780 px széles terem méreteiből átszámolva. A kiemelt asztalnál a székek is
+    látszanak, az érkezők széke (mine) kitöltve, a sorszámával. */
+function tableSvg(t, me, mine = []) {
+  const x = t.x / 100 * RW, y = t.y / 100 * RH, n = +t.seats, half = Math.ceil(n / 2), { sz, gap } = seatGeo(n);
   const shape = t.shape === 'round'
     ? `<circle cx="${x}" cy="${y}" r="82"/>${me ? `<circle class="ring" cx="${x}" cy="${y}" r="82"/>` : ''}`
-    : (() => { const w = Math.max(170, half * 30 + 36) * 2.05 - 74, hh = 98; return `<rect x="${x - w / 2}" y="${y - hh / 2}" width="${w}" height="${hh}"/>${me ? `<rect class="ring" x="${x - w / 2}" y="${y - hh / 2}" width="${w}" height="${hh}"/>` : ''}`; })();
-  return `<g class="tb ${me ? 'me' : ''}">${shape}<text x="${x}" y="${y}">${h(t.name)}</text></g>`;
+    : (() => { const w = Math.max(170, half * gap + 36) * K - 74, hh = 98; return `<rect x="${x - w / 2}" y="${y - hh / 2}" width="${w}" height="${hh}"/>${me ? `<rect class="ring" x="${x - w / 2}" y="${y - hh / 2}" width="${w}" height="${hh}"/>` : ''}`; })();
+  let seats = '';
+  if (me && mine.length) {
+    for (let i = 0; i < n; i++) {
+      const [dx, dy] = seatXY(t, i), on = mine.includes(i + 1), r = (sz / 2) * K * (on ? 1.5 : 0.8);
+      seats += `<g class="seat ${on ? 'on' : ''}"><circle cx="${x + dx}" cy="${y + dy}" r="${r}"/>${on ? `<text x="${x + dx}" y="${y + dy}">${i + 1}</text>` : ''}</g>`;
+    }
+  }
+  return `<g class="tb ${me ? 'me' : ''}">${shape}<text x="${x}" y="${y}">${h(t.name)}</text>${seats}</g>`;
 }
-function mapSvg(d, tbs) {
+function mapSvg(d, tbs, seatsOf = () => []) {
   const items = d.room || DEF_ROOM;
   // a kiemelt asztal kerül legfelülre, hogy a többi ne takarja
   const tables = d.tables.slice().sort((a, b) => tbs.includes(a.id) - tbs.includes(b.id));
-  return `<div class="map"><svg viewBox="0 0 ${RW} ${RH}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${items.map(itemSvg).join('')}${tables.map((t) => tableSvg(t, tbs.includes(t.id))).join('')}</svg></div>`;
+  return `<div class="map"><svg viewBox="0 0 ${RW} ${RH}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${items.map(itemSvg).join('')}${tables.map((t) => tableSvg(t, tbs.includes(t.id), seatsOf(t.id))).join('')}</svg></div>`;
 }
 
 // --- nézetek
@@ -101,12 +119,17 @@ function guestHtml(g) {
   const lead = its.find((a) => a.b) || its[0], rest = its.length - 1;
   const nm = `<span>${lead.n ? h(lead.n) : many ? 'Üdvözlünk!' : 'Kedves vendégünk!'}</span>`;
   const more = rest ? `<span class="more ${g.added ? 'add' : ''}">${lead.n ? `+ ${rest} fő` : `${its.length} fő`}</span>` : '';
-  const lab = tnames.length > 1 ? 'Az asztalaitok' : many ? 'Az asztalotok' : 'Az asztalod';
-  const tbl = tnames.length ? `<div class="tbl"><span>${lab}</span><b>${tnames.map(h).join(', ')}</b></div>`
+  // asztalonként az érkezők székei: „5. szék”, „4., 5. és 6. szék”
+  const seatsOf = (tid) => [...new Set(its.filter((a) => a.tb === tid && a.sn).map((a) => a.sn))].sort((a, b) => a - b);
+  const seatTxt = (l) => (l.length ? (l.length > 1 ? l.slice(0, -1).join('., ') + '. és ' + l[l.length - 1] : l[0]) + '. szék' : '');
+  const hasSeat = tbs.some((id) => seatsOf(id).length);
+  const lab = hasSeat ? (many ? 'A helyetek' : 'A helyed') : tnames.length > 1 ? 'Az asztalaitok' : many ? 'Az asztalotok' : 'Az asztalod';
+  const place = tbs.map((id) => { const t = D.tables.find((x) => x.id === id); if (!t) return ''; const st = seatTxt(seatsOf(id)); return `<b>${h(t.name)}</b>${st ? `<em>${h(st)}</em>` : ''}`; }).filter(Boolean);
+  const tbl = tnames.length ? `<div class="tbl"><span>${lab}</span>${place.join('')}</div>`
     : (MODE === 'belep' ? `<div class="tbl none"><span>${lab}</span><b>A helyeteket a szervezők mutatják meg.</b></div>` : '');
   const q = queuedPeople();
   const text = `<div class="gtxt"><span class="kick">${g.test ? 'Próba' : 'Üdvözlünk'}</span><h1 class="gname">${nm}${more}</h1>${tbl}${q ? `<p class="sc-queue">Utána még ${q} vendég érkezett.</p>` : ''}</div>`;
-  return MODE === 'belep' && tbs.length ? `<div class="sc-hi">${text}${mapSvg(D, tbs)}</div>` : `<div class="sc-hi solo">${text}</div>`;
+  return MODE === 'belep' && tbs.length ? `<div class="sc-hi">${text}${mapSvg(D, tbs, seatsOf)}</div>` : `<div class="sc-hi solo">${text}</div>`;
 }
 const pollKey = (p) => JSON.stringify([p.q, p.status, p.opts.map((o) => o.id)]);
 /** A szavazás oszlopait helyben frissítjük, hogy a változás animálva látszódjon. */

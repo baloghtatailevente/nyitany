@@ -169,8 +169,10 @@ R('GET', '/api/events', 'user', async (ctx) => {
 });
 
 /** Eseményenként kikapcsolható funkciók. */
-const FEATURES = ['ruhatar', 'kivetito', 'szavazas', 'fajl'];
-const FEATURE_NAMES = { ruhatar: 'Ruhatár', kivetito: 'Kivetítő', szavazas: 'Szavazás', fajl: 'Fájltár' };
+const FEATURES = ['ruhatar', 'kivetito', 'szavazas', 'fajl', 'szek'];
+const FEATURE_NAMES = { ruhatar: 'Ruhatár', kivetito: 'Kivetítő', szavazas: 'Szavazás', fajl: 'Fájltár', szek: 'Székre ültetés' };
+/** Székre ültetés: kikapcsolva a széket sehol nem mutatjuk (a háttérben megmarad, visszakapcsoláskor újra látszik). */
+const seatsOn = (e) => !(e.features_off || []).includes('szek');
 
 function eventInput(b, partial) {
   const o = {};
@@ -303,7 +305,7 @@ async function bundle(eid, acc) {
     tables: tables.map((t) => ({ id: String(t.id), name: t.name, shape: t.shape, seats: Number(t.seats), x: Number(t.x), y: Number(t.y) })),
     regs: regs.map((r) => ({
       id: String(r.id), code: r.code, t: ms(r.created_at), consent: r.consent, cancelled: r.cancelled, source: r.source, sup: Number(r.support_qty),
-      guests: guests.filter((g) => g.registration_id === r.id).map((g) => ({ id: String(g.id), code: g.code, n: g.name, t: String(g.ticket_type_id), a: personal ? g.answers || {} : {}, tb: g.table_id ? String(g.table_id) : null, in: !!g.checked_in_at, inT: ms(g.checked_in_at),
+      guests: guests.filter((g) => g.registration_id === r.id).map((g) => ({ id: String(g.id), code: g.code, n: g.name, t: String(g.ticket_type_id), a: personal ? g.answers || {} : {}, tb: g.table_id ? String(g.table_id) : null, sn: g.table_id && g.seat_no ? Number(g.seat_no) : null, in: !!g.checked_in_at, inT: ms(g.checked_in_at),
         ck: g.cloak_no && !g.cloak_out_at ? g.cloak_no : null, ckT: ms(g.cloak_in_at), ckOut: g.cloak_no && g.cloak_out_at ? g.cloak_no : null, ckOutT: ms(g.cloak_out_at) })),
       payments: pays.filter((p) => p.registration_id === r.id).map((p) => ({ id: String(p.id), amount: Number(p.amount), method: p.method, by: p.recorded_by, t: ms(p.created_at) })),
     })),
@@ -537,7 +539,7 @@ R('POST', '/api/registrations/:rid/cancel', 'user', async (ctx) => {
   await need(ctx.user, eid, 'jel');
   await db.tx(async (t) => {
     await t.run('UPDATE registrations SET cancelled=true WHERE id=$1', [rid]);
-    await t.run('UPDATE guests SET table_id=NULL WHERE registration_id=$1', [rid]);
+    await t.run('UPDATE guests SET table_id=NULL, seat_no=NULL WHERE registration_id=$1', [rid]);
     const b = await t.one('SELECT name FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1', [rid]);
     await log(t, eid, ctx.user.name, `Jelentkezés lemondva: ${b.name}`);
   });
@@ -670,38 +672,112 @@ R('PATCH', '/api/tables/:tid', 'user', async (ctx) => {
     if (seats < occ) throw bad(`Ennél az asztalnál már ${occ} vendég ül.`);
   }
   const num = (v, d) => { if (v === undefined) return Number(d); const n = Number(v); if (!isFinite(n)) throw bad('Hibás pozíció.'); return Math.min(100, Math.max(0, Math.round(n * 10) / 10)); };
-  await db.run('UPDATE seat_tables SET name=$2, seats=$3, x=$4, y=$5 WHERE id=$1', [tid, name, seats, num(b.x, t.x), num(b.y, t.y)]);
+  await db.tx(async (tx) => {
+    await tx.run('UPDATE seat_tables SET name=$2, seats=$3, x=$4, y=$5 WHERE id=$1', [tid, name, seats, num(b.x, t.x), num(b.y, t.y)]);
+    // kevesebb szék lett: aki a megszűnt székeken ült, az a legkisebb szabad széket kapja
+    if (seats < Number(t.seats)) {
+      const out = await tx.q('SELECT id FROM guests WHERE table_id=$1 AND seat_no > $2 ORDER BY seat_no', [tid, seats]);
+      if (out.length) {
+        await tx.run('UPDATE guests SET seat_no=NULL WHERE id = ANY($1::int[])', [out.map((g) => g.id)]);
+        const free = await freeSeats(tx, tid, seats);
+        for (let i = 0; i < out.length; i++) await tx.run('UPDATE guests SET seat_no=$2 WHERE id=$1', [out[i].id, free[i]]);
+      }
+    }
+  });
   return { ok: true };
 });
 R('DELETE', '/api/tables/:tid', 'user', async (ctx) => {
   const tid = id(ctx.params.tid);
   const eid = await eventOf('seat_tables', tid);
   await need(ctx.user, eid, 'ules');
-  const t = await db.one('DELETE FROM seat_tables WHERE id=$1 RETURNING name', [tid]);
+  const t = await db.tx(async (tx) => {
+    await tx.run('UPDATE guests SET seat_no=NULL WHERE table_id=$1', [tid]);
+    return tx.one('DELETE FROM seat_tables WHERE id=$1 RETURNING name', [tid]);
+  });
   await log(db, eid, ctx.user.name, `Asztal törölve: ${t.name}`);
   return { ok: true };
 });
+/** Az asztal szabad székeinek sorszáma növekvő sorrendben (a felsorolt vendégek helyét szabadnak tekintve). */
+async function freeSeats(t, tableId, seats, exclude = []) {
+  const used = new Set((await t.q(`SELECT g.seat_no FROM guests g JOIN registrations r ON r.id=g.registration_id
+    WHERE g.table_id=$1 AND g.seat_no IS NOT NULL AND NOT r.cancelled AND NOT (g.id = ANY($2::int[]))`, [tableId, exclude])).map((g) => Number(g.seat_no)));
+  const out = [];
+  for (let i = 1; i <= seats; i++) if (!used.has(i)) out.push(i);
+  return out;
+}
+/** n szék a szabadok közül: ha lehet, egymás mellett (kerek asztalnál körbe is), különben a legkisebbek. */
+function pickSeats(free, n, seats, round) {
+  if (n <= 1 || free.length <= n) return free.slice(0, n);
+  const set = new Set(free);
+  for (const start of free) {
+    const run = [];
+    for (let k = 0; k < n; k++) {
+      let s = start + k;
+      if (s > seats) { if (!round) break; s -= seats; }
+      if (!set.has(s)) break;
+      run.push(s);
+    }
+    if (run.length === n) return run;
+  }
+  return free.slice(0, n);
+}
+
+/** Vendégek ültetése. tableId null: levétel. seat: egy vendég egy adott székre; ha ott már ül valaki,
+ *  a két vendég helyet cserél (aki eddig nem ült sehol, az csak szabad székre ülhet). */
 R('POST', '/api/events/:eid/seat', 'user', async (ctx) => {
   const eid = id(ctx.params.eid);
   await need(ctx.user, eid, 'ules');
   const ids = Array.isArray(ctx.body.guestIds) ? [...new Set(ctx.body.guestIds.map((v) => id(v, 'vendég')))] : [];
   if (!ids.length || ids.length > 100) throw bad('Nincs kiválasztott vendég.');
   const tableId = ctx.body.tableId == null || ctx.body.tableId === '' ? null : id(ctx.body.tableId, 'asztal');
+  const seat = ctx.body.seat == null || ctx.body.seat === '' ? null : int(ctx.body.seat, 'szék', { min: 1, max: 40 });
+  if (seat && (!tableId || ids.length !== 1)) throw bad('Széket csak egy vendégnek, asztallal együtt lehet megadni.');
   await db.tx(async (t) => {
     await t.q('SELECT pg_advisory_xact_lock($1)', [eid]);
-    const gs = await t.q('SELECT g.id, g.name FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.id = ANY($1::int[]) AND g.event_id=$2 AND NOT r.cancelled', [ids, eid]);
+    const gs = await t.q('SELECT g.id, g.name, g.table_id, g.seat_no FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.id = ANY($1::int[]) AND g.event_id=$2 AND NOT r.cancelled', [ids, eid]);
     if (gs.length !== ids.length) throw bad('Néhány vendég nem ehhez az eseményhez tartozik, vagy lemondta a részvételt.');
-    let tname = null;
-    if (tableId) {
-      const tb = await t.one('SELECT * FROM seat_tables WHERE id=$1 AND event_id=$2', [tableId, eid]);
-      if (!tb) throw notFound('asztal');
-      const occ = Number((await t.one('SELECT COUNT(*)::int AS c FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.table_id=$1 AND NOT r.cancelled AND NOT (g.id = ANY($2::int[]))', [tableId, ids])).c);
-      const free = tb.seats - occ;
-      if (gs.length > free) throw bad(free > 0 ? `${tb.name}: csak ${free} szabad hely van, a csoport ${gs.length} fős.` : `${tb.name} megtelt.`);
-      tname = tb.name;
+    if (!tableId) {
+      await t.run('UPDATE guests SET table_id=NULL, seat_no=NULL WHERE id = ANY($1::int[])', [ids]);
+      await log(t, eid, ctx.user.name, `Ültetés: ${gs.map((g) => g.name).join(', ')} levéve`);
+      return;
     }
-    await t.run('UPDATE guests SET table_id=$1 WHERE id = ANY($2::int[])', [tableId, ids]);
-    await log(t, eid, ctx.user.name, tname ? `Ültetés: ${gs.map((g) => g.name).join(', ')} → ${tname}` : `Ültetés: ${gs.map((g) => g.name).join(', ')} levéve`);
+    const tb = await t.one('SELECT * FROM seat_tables WHERE id=$1 AND event_id=$2', [tableId, eid]);
+    if (!tb) throw notFound('asztal');
+    const n = Number(tb.seats);
+    if (seat) {
+      if (seat > n) throw bad(`${tb.name}: csak ${n} szék van.`);
+      const g = gs[0];
+      if (Number(g.table_id) === tableId && Number(g.seat_no) === seat) return;
+      const other = await t.one(`SELECT g.id, g.name FROM guests g JOIN registrations r ON r.id=g.registration_id
+        WHERE g.table_id=$1 AND g.seat_no=$2 AND NOT r.cancelled AND g.id<>$3`, [tableId, seat, g.id]);
+      if (other) {
+        if (!g.table_id || !g.seat_no) throw bad(`${tb.name} ${seat}. széke foglalt (${other.name}).`);
+        // csere: előbb mindkettőt levesszük a székről, hogy az egyedi index ne akadjon el
+        await t.run('UPDATE guests SET seat_no=NULL WHERE id = ANY($1::int[])', [[g.id, other.id]]);
+        await t.run('UPDATE guests SET table_id=$2, seat_no=$3 WHERE id=$1', [other.id, g.table_id, g.seat_no]);
+        await t.run('UPDATE guests SET table_id=$2, seat_no=$3 WHERE id=$1', [g.id, tableId, seat]);
+        await log(t, eid, ctx.user.name, `Ültetés: ${g.name} és ${other.name} helyet cserélt`);
+        return;
+      }
+      if (Number(g.table_id) !== tableId) {
+        const occ = Number((await t.one('SELECT COUNT(*)::int AS c FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.table_id=$1 AND NOT r.cancelled', [tableId])).c);
+        if (occ >= n) throw bad(`${tb.name} megtelt.`);
+      }
+      await t.run('UPDATE guests SET table_id=$2, seat_no=$3 WHERE id=$1', [g.id, tableId, seat]);
+      await log(t, eid, ctx.user.name, `Ültetés: ${g.name} → ${tb.name}, ${seat}. szék`);
+      return;
+    }
+    // asztalra, szék nélkül: aki már ennél az asztalnál ül, az marad a helyén; a többiek szabad széket kapnak
+    const move = gs.filter((g) => Number(g.table_id) !== tableId || !g.seat_no);
+    if (!move.length) return;
+    const free = await freeSeats(t, tableId, n, move.map((g) => g.id));
+    const occ = Number((await t.one('SELECT COUNT(*)::int AS c FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.table_id=$1 AND NOT r.cancelled AND NOT (g.id = ANY($2::int[]))', [tableId, move.map((g) => g.id)])).c);
+    const room = Math.min(n - occ, free.length);
+    if (move.length > room) throw bad(room > 0 ? `${tb.name}: csak ${room} szabad hely van, a csoport ${move.length} fős.` : `${tb.name} megtelt.`);
+    const seats = pickSeats(free, move.length, n, tb.shape === 'round');
+    await t.run('UPDATE guests SET seat_no=NULL WHERE id = ANY($1::int[])', [move.map((g) => g.id)]);
+    for (let i = 0; i < move.length; i++) await t.run('UPDATE guests SET table_id=$2, seat_no=$3 WHERE id=$1', [move[i].id, tableId, seats[i]]);
+    await log(t, eid, ctx.user.name, `Ültetés: ${move.map((g) => g.name).join(', ')} → ${tb.name}`);
   });
   return { ok: true };
 });
@@ -738,7 +814,7 @@ R('POST', '/api/events/:eid/bulk', 'user', async (ctx) => {
       }
     }
     await t.run('UPDATE registrations SET cancelled=$2 WHERE id = ANY($1::int[])', [tids, action === 'cancel']);
-    if (action === 'cancel') await t.run('UPDATE guests SET table_id=NULL WHERE registration_id = ANY($1::int[])', [tids]);
+    if (action === 'cancel') await t.run('UPDATE guests SET table_id=NULL, seat_no=NULL WHERE registration_id = ANY($1::int[])', [tids]);
     await log(t, eid, ctx.user.name, `${target.length} jelentkezés ${action === 'cancel' ? 'lemondva' : 'visszaállítva'} (tömeges művelet)`);
     return { changed: target.length, skipped: regs.length - target.length };
   });
@@ -769,7 +845,7 @@ R('POST', '/api/events/:eid/autoseat', 'user', async (ctx) => {
   await need(ctx.user, eid, 'ules');
   const out = await db.tx(async (t) => {
     await t.q('SELECT pg_advisory_xact_lock($1)', [eid]);
-    const tables = await t.q('SELECT id, name, seats FROM seat_tables WHERE event_id=$1 ORDER BY id', [eid]);
+    const tables = await t.q('SELECT id, name, seats, shape FROM seat_tables WHERE event_id=$1 ORDER BY id', [eid]);
     if (!tables.length) throw bad('Előbb vegyél fel asztalokat.');
     const taken = await t.q(`SELECT g.table_id, COUNT(*)::int AS c FROM guests g JOIN registrations r ON r.id=g.registration_id
       WHERE g.event_id=$1 AND NOT r.cancelled AND g.table_id IS NOT NULL GROUP BY g.table_id`, [eid]);
@@ -810,7 +886,19 @@ R('POST', '/api/events/:eid/autoseat', 'user', async (ctx) => {
       }
       if (used) split++;
     }
-    for (const [tid, ids] of plan) await t.run('UPDATE guests SET table_id=$1 WHERE id = ANY($2::int[])', [tid, ids]);
+    // a csoportok sorrendjében kapnak széket, így egy társaság lehetőleg egymás mellé kerül
+    for (const [tid, ids] of plan) {
+      const tb = tables.find((x) => Number(x.id) === tid);
+      let free = await freeSeats(t, tid, Number(tb.seats));
+      for (let i = 0; i < ids.length;) {
+        const rid = gs.find((g) => Number(g.id) === ids[i]).registration_id;
+        let j = i; while (j < ids.length && gs.find((g) => Number(g.id) === ids[j]).registration_id === rid) j++;
+        const seats = pickSeats(free, j - i, Number(tb.seats), tb.shape === 'round');
+        for (let k = i; k < j; k++) await t.run('UPDATE guests SET table_id=$2, seat_no=$3 WHERE id=$1', [ids[k], tid, seats[k - i]]);
+        free = free.filter((x) => !seats.includes(x));
+        i = j;
+      }
+    }
     const leftOut = gs.length - seated;
     if (seated) await log(t, eid, ctx.user.name, `Automatikus ültetés: ${seated} vendég leültetve${split ? `, ebből ${split} csoport több asztalra osztva` : ''}${leftOut ? `, ${leftOut} vendégnek nem jutott hely` : ''}`);
     return { seated, split, leftOut, pending: gs.length };
@@ -824,11 +912,11 @@ R('POST', '/api/events/:eid/checkin', 'user', async (ctx) => {
   await need(ctx.user, eid, 'belep');
   const code = str(ctx.body.code, 'kód', { min: 1, max: 80 }).toUpperCase().replace(/\s+/g, '');
   const op = ctx.body.op === undefined || ctx.body.op === null ? null : str(ctx.body.op, 'művelet azonosító', { min: 1, max: 40 });
-  const g = await db.one(`SELECT g.*, r.cancelled, tt.name AS ticket, st.name AS table_name
-    FROM guests g JOIN registrations r ON r.id=g.registration_id JOIN ticket_types tt ON tt.id=g.ticket_type_id LEFT JOIN seat_tables st ON st.id=g.table_id
+  const g = await db.one(`SELECT g.*, r.cancelled, tt.name AS ticket, st.name AS table_name, NOT ('szek' = ANY(ev.features_off)) AS seat_on
+    FROM guests g JOIN events ev ON ev.id=g.event_id JOIN registrations r ON r.id=g.registration_id JOIN ticket_types tt ON tt.id=g.ticket_type_id LEFT JOIN seat_tables st ON st.id=g.table_id
     WHERE g.event_id=$1 AND g.code=$2`, [eid, code]);
   if (!g) return { status: 'unknown', code };
-  const base = { name: g.name, code: g.code, ticket: g.ticket, table: g.table_name };
+  const base = { name: g.name, code: g.code, ticket: g.ticket, table: g.table_name, seat: g.seat_on && g.table_name && g.seat_no ? Number(g.seat_no) : null };
   if (g.cancelled) return { status: 'cancelled', ...base };
   if (op && g.checkin_op === op) { const m0 = await regMoney(db, g.registration_id); return { status: 'ok', ...base, remaining: Math.max(0, m0.total - m0.paid) }; }
   const upd = await db.one('UPDATE guests SET checked_in_at=now(), checkin_op=COALESCE($2, checkin_op) WHERE id=$1 AND checked_in_at IS NULL RETURNING checked_in_at', [g.id, op]);
@@ -853,11 +941,11 @@ R('POST', '/api/events/:eid/checkin-batch', 'user', async (ctx) => {
     const code = str(o.code, 'kód', { min: 1, max: 80 }).toUpperCase().replace(/\s+/g, '');
     const atMs = Number(o.at);
     const at = Number.isFinite(atMs) && atMs > 0 ? new Date(Math.min(atMs, Date.now())) : new Date();
-    const g = await db.one(`SELECT g.*, r.cancelled, tt.name AS ticket, st.name AS table_name
-      FROM guests g JOIN registrations r ON r.id=g.registration_id JOIN ticket_types tt ON tt.id=g.ticket_type_id LEFT JOIN seat_tables st ON st.id=g.table_id
+    const g = await db.one(`SELECT g.*, r.cancelled, tt.name AS ticket, st.name AS table_name, NOT ('szek' = ANY(ev.features_off)) AS seat_on
+      FROM guests g JOIN events ev ON ev.id=g.event_id JOIN registrations r ON r.id=g.registration_id JOIN ticket_types tt ON tt.id=g.ticket_type_id LEFT JOIN seat_tables st ON st.id=g.table_id
       WHERE g.event_id=$1 AND g.code=$2`, [eid, code]);
     if (!g) { results.push({ op, code, status: 'unknown' }); continue; }
-    const base = { op, code, name: g.name, ticket: g.ticket, table: g.table_name };
+    const base = { op, code, name: g.name, ticket: g.ticket, table: g.table_name, seat: g.seat_on && g.table_name && g.seat_no ? Number(g.seat_no) : null };
     if (g.checkin_op === op) { results.push({ ...base, status: 'ok', at: ms(g.checked_in_at) }); continue; }
     if (g.cancelled) { results.push({ ...base, status: 'cancelled' }); continue; }
     const upd = await db.one(
@@ -1057,7 +1145,7 @@ R('GET', '/api/screen/:token', 'public', async (ctx) => {
   const [tables, arrivals, cnt, poll] = await Promise.all([
     db.q('SELECT id, name, shape, seats, x, y FROM seat_tables WHERE event_id=$1 ORDER BY id', [e.id]),
     // csak a frissen érkezők: az offline beléptetés később szinkronizált, régi időpontú sorai nem villannak fel
-    db.q(`SELECT g.id, g.name, g.pos, g.table_id, g.checked_in_at, g.registration_id FROM guests g JOIN registrations r ON r.id=g.registration_id
+    db.q(`SELECT g.id, g.name, g.pos, g.table_id, g.seat_no, g.checked_in_at, g.registration_id FROM guests g JOIN registrations r ON r.id=g.registration_id
       WHERE g.event_id=$1 AND NOT r.cancelled AND g.checked_in_at > now() - interval '90 seconds' ORDER BY g.checked_in_at, g.id LIMIT 30`, [e.id]),
     db.one(`SELECT COUNT(*)::int AS total, COUNT(g.checked_in_at)::int AS inn FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.event_id=$1 AND NOT r.cancelled`, [e.id]),
     db.one(`SELECT * FROM polls WHERE event_id=$1 AND status <> 'draft' ORDER BY (status='open') DESC, created_at DESC LIMIT 1`, [e.id]),
@@ -1065,10 +1153,10 @@ R('GET', '/api/screen/:token', 'public', async (ctx) => {
   const tName = (tid) => (tables.find((t) => t.id === tid) || {}).name || null;
   const names = e.screen_names && !e.anonymized;
   // r: a foglalás, b: ő a foglaló; az egy társaságba tartozókat a kivetítő egy üdvözlésben mutatja
-  const arr = arrivals.map((g) => ({ id: String(g.id), n: names ? g.name : null, tb: g.table_id ? String(g.table_id) : null, table: tName(g.table_id), t: ms(g.checked_in_at), r: String(g.registration_id), b: g.pos === 1 }));
+  const arr = arrivals.map((g) => ({ id: String(g.id), n: names ? g.name : null, tb: g.table_id ? String(g.table_id) : null, table: tName(g.table_id), sn: seatsOn(e) && g.table_id && g.seat_no ? Number(g.seat_no) : null, t: ms(g.checked_in_at), r: String(g.registration_id), b: g.pos === 1 }));
   if (e.screen_ping && Date.now() - ms(e.screen_ping) < 15_000) {
     const t0 = tables[0];
-    arr.push({ id: 'proba-' + ms(e.screen_ping), n: names ? 'Próba Vendég' : null, tb: t0 ? String(t0.id) : null, table: t0 ? t0.name : null, t: ms(e.screen_ping), r: 'proba', test: true });
+    arr.push({ id: 'proba-' + ms(e.screen_ping), n: names ? 'Próba Vendég' : null, tb: t0 ? String(t0.id) : null, table: t0 ? t0.name : null, sn: t0 && seatsOn(e) ? 1 : null, t: ms(e.screen_ping), r: 'proba', test: true });
   }
   return {
     name: e.name, date: isoDate(e.event_date), time: e.event_time, venue: e.venue,

@@ -281,3 +281,16 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_poll_body text;
 -- Saját kivetítő-színkombók eseményenként (legfeljebb 3): [{id, name, bg, b1, b2, b3, fl}], színek #rrggbb.
 -- A kiválasztott saját kombó azonosítója a screen_theme-be kerül (pl. "c1a2b3").
 ALTER TABLE events ADD COLUMN IF NOT EXISTS screen_themes jsonb NOT NULL DEFAULT '[]';
+
+-- Ülésrend székenként: az asztalon belüli szék sorszáma (1..seats). Aki asztalnál ül, annak mindig van széke;
+-- egy széken egyszerre egy vendég ülhet. A korábbi ültetések egyszer sorszámot kapnak (a foglalás sorrendjében).
+ALTER TABLE guests ADD COLUMN IF NOT EXISTS seat_no integer CHECK (seat_no BETWEEN 1 AND 40);
+CREATE UNIQUE INDEX IF NOT EXISTS guests_seat_uq ON guests (table_id, seat_no) WHERE table_id IS NOT NULL AND seat_no IS NOT NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_flags WHERE key = 'seat_no_v1') THEN
+    UPDATE guests g SET seat_no = s.rn FROM (
+      SELECT id, row_number() OVER (PARTITION BY table_id ORDER BY registration_id, pos, id) AS rn FROM guests WHERE table_id IS NOT NULL
+    ) s WHERE g.id = s.id AND s.rn <= 40;
+    INSERT INTO schema_flags (key) VALUES ('seat_no_v1');
+  END IF;
+END $$;
