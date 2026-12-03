@@ -94,7 +94,7 @@ Az esemény *Kivetítő* lapján a *Kivetítő link létrehozása* gombbal háro
 - **Üdvözlő tévé**: egész este futó kép az esemény nevével, órával és a lapon megadott üzenetekkel (például „Ruhatár a bejárattól balra”, „Vacsora 20:00-kor”). Belépéskor az üdvözlő szöveg elmosódva eltűnik, és a helyén néhány másodpercig az érkező neve és asztala látszik.
 - **Szavazás eredménye**: a nyitott, vagy a legutóbb lezárt szavazás állása élőben, nevek nélkül.
 
-A kivetítő háttere elmosott színfoltokból áll, előttük a világosabb szín lassan, folyton változó formában folyik ide-oda; a lapon hét színkombó közül választhatsz. Ha egy tévén mást szeretnél, a link végére írd: `&t=smaragd` (a kombók: `ejfel`, `naplemente`, `smaragd`, `pezsgo`, `jeg`, `rozsa`, `bordo`).
+A kivetítő háttere elmosott színfoltokból áll, előttük a világosabb szín lassan, folyton változó formában folyik ide-oda; a lapon hét színkombó közül választhatsz, vagy eseményenként legfeljebb három saját színkombót hozhatsz létre (alapszín, három színfolt és a folyó szín; a szöveg színét az alapszín világossága dönti el). Ha egy tévén mást szeretnél, a link végére írd: `&t=smaragd` (a kombók: `ejfel`, `naplemente`, `smaragd`, `pezsgo`, `jeg`, `rozsa`, `bordo`).
 
 A tévén nyisd meg a linket egy böngészőben, és koppints rá a teljes képernyőhöz. A link bejelentkezés nélkül működik, ezért ne tedd ki nyilvánosan. Ha illetéktelen kézbe került, a *Link újragenerálása* gombbal a régi azonnal megszűnik. A *Próbaüdvözlés küldése* gomb néhány másodpercre egy próbavendéget mutat minden nyitott kivetítőn, így a helyszínen kipróbálhatod. A nevek mutatása kikapcsolható: ilyenkor csak az asztal látszik.
 

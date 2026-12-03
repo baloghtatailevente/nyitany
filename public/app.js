@@ -1119,6 +1119,24 @@ const SCR_THEMES = [
   ['bordo', 'Bordó és arany', '#1a0509', '#991b1b', '#881337', '#92400e', '#e7c66b'],
 ];
 const themeSw = (t, on) => `<button class="thsw ${on ? 'on' : ''}" data-act="scrtheme" data-id="${t[0]}" aria-pressed="${on}" title="${h(t[1])}"><i style="background:radial-gradient(circle at 25% 30%,${t[3]} 0 30%,transparent 55%),radial-gradient(circle at 75% 35%,${t[4]} 0 30%,transparent 58%),radial-gradient(circle at 45% 85%,${t[5]} 0 30%,transparent 60%),${t[2]}"><b style="background:${t[6]};filter:blur(5px)"></b></i><span>${h(t[1])}</span></button>`;
+// saját színkombók (eseményenként legfeljebb 3): ugyanolyan csempe, alatta Szerkesztés
+const SCR_OWN_MAX = 3;
+const ownSw = (c) => [c.id, c.name, c.bg, c.b1, c.b2, c.b3, c.fl];
+/** A kivetítő ugyanígy számol (public/screen.js): a szöveg színe az alapszín világosságából. */
+const lum = (hex) => { const n = parseInt(String(hex).slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const thVars = (d) => { const light = lum(d.bg) > 0.35; return { ink: light ? '#1a1a1a' : '#ffffff', sh: light && lum(d.fl) > 0.5 ? d.b1 : d.fl }; };
+/** Kicsinyített kivetítő a szerkesztőben: háttér, foltok, folyó szín, egy érkező vendég. */
+const thPrev = (d) => { const v = thVars(d); return `<div class="thpv" style="background:${d.bg};color:${v.ink}"><i style="background:${d.b1};left:-12%;top:-18%"></i><i style="background:${d.b2};right:-16%;top:8%"></i><i style="background:${d.b3};left:22%;bottom:-38%"></i><b style="background:${d.fl}"></b><div class="thpt"><small style="background:${v.sh};color:${d.bg}">Üdvözlünk</small><strong>Kiss Anna</strong><span style="border-color:${v.sh}">3. asztal</span></div></div>`; };
+function thFormV() {
+  const d = S.thd;
+  const col = (k, lab) => `<label class="thcol"><input type="color" data-th="${k}" value="${h(d[k])}" aria-label="${lab}"><span>${lab}</span></label>`;
+  return `<h2>${d.id ? 'Színkombó szerkesztése' : 'Saját színkombó'}</h2>
+<div class="thform"><div><label><span>Név</span><input id="thname" value="${h(d.name)}" maxlength="40" placeholder="például Iskolai színek"></label>
+<div class="thcols">${col('bg', 'Alapszín')}${col('b1', '1. folt')}${col('b2', '2. folt')}${col('b3', '3. folt')}${col('fl', 'Folyó szín')}</div>
+<p class="sub">Az alapszín a háttér; a három folt elmosva, lassan vándorol rajta, előttük úszik a folyó szín. A kiemelések (pl. az asztal jele) a folyó színt kapják. A szöveg színét az alapszínhez igazítjuk.</p></div>
+<div><div id="thprev">${thPrev(d)}</div><p class="sub" style="margin-top:6px">Előnézet</p></div></div>
+<p class="err" id="therr" hidden></p><div class="mf">${d.id ? '<button class="danger l" data-act="scrthdel">Törlés</button>' : ''}<button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="scrthsave">${d.id ? 'Mentés' : 'Létrehozás és kiválasztás'}</button></div>`;
+}
 const screenUrl = (e, m) => `${location.origin}/kivetito/${e.screen.token}?m=${m}`;
 function screenV(e) {
   const sc = e.screen;
@@ -1127,7 +1145,8 @@ function screenV(e) {
   return `<div class="scrg">${SCREENS.map(([m, t, d]) => `<div class="scrc"><h3>${t}</h3><p class="sub">${d}</p><div class="lk"><code>${h(screenUrl(e, m))}</code></div><div class="acts"><a class="btn sm" href="${h(screenUrl(e, m))}" target="_blank" rel="noopener">Megnyitás</a><button class="ghost sm" data-act="scrcopy" data-id="${m}">Link másolása</button></div></div>`).join('')}</div>
 <p class="sub" style="margin-top:14px">A tévén nyisd meg a linket a böngészőben, és tedd teljes képernyőre (F11, vagy koppints a képernyőre). A link bejelentkezés nélkül működik, ezért ne tedd ki nyilvánosan.</p>
 <div class="sec" style="margin-top:28px"><h3>Színkombó</h3><p class="sub" style="margin-bottom:12px">Elmosott színfoltok a háttérben, előttük a világosabb szín lassan folyik ide-oda, folyton változó formában. A változás pár másodpercen belül megjelenik a nyitott kivetítőkön. Ha egy tévén mást szeretnél, a linkhez írd hozzá: <code>&amp;t=</code> és a kombó neve (pl. <code>&amp;t=smaragd</code>).</p>
-<div class="thg">${SCR_THEMES.map((t) => themeSw(t, (sc.theme || 'ejfel') === t[0])).join('')}</div></div>
+<div class="thg">${SCR_THEMES.map((t) => themeSw(t, (sc.theme || 'ejfel') === t[0])).join('')}${(sc.themes || []).map((c) => `<div class="thc">${themeSw(ownSw(c), sc.theme === c.id)}<button class="link thedit" data-act="scrthedit" data-id="${h(c.id)}">Szerkesztés</button></div>`).join('')}${(sc.themes || []).length < SCR_OWN_MAX ? '<button class="thnew" data-act="scrthnew"><i aria-hidden="true">+</i><span>Saját színkombó</span></button>' : ''}</div>
+<p class="sub" style="margin-top:10px">Saját színkombóból legfeljebb ${SCR_OWN_MAX} lehet eseményenként${(sc.themes || []).length ? ` (most ${(sc.themes || []).length})` : ''}.</p></div>
 <div class="beallg" style="margin-top:28px"><div class="sec"><h3>Üzenetek az üdvözlő tévén</h3><label><span>Soronként egy üzenet, váltakozva jelennek meg</span><textarea data-f="scr.msgs" rows="6" placeholder="Ruhatár a bejárattól balra&#10;Vacsora 20:00-kor&#10;Nyitótánc 21:00-kor">${h((sc.msgs || []).join('\n'))}</textarea></label></div>
 <div class="sec"><h3>Beállítások</h3><label class="ck"><input type="checkbox" data-f="scr.names" ${sc.names ? 'checked' : ''}>Az érkező vendég nevének mutatása</label><p class="sub" style="margin-top:6px">Kikapcsolva a kivetítő csak az asztalt mutatja, nevet nem.</p>
 <div class="mf" style="justify-content:flex-start"><button class="ghost" data-act="scrping">Próbaüdvözlés küldése</button><button class="danger" data-act="scrnew">Link újragenerálása</button></div>
@@ -1634,7 +1653,25 @@ async function onAct(a, id, b, x) {
     case 'scrnew': modal(confirmV('Kivetítő link újragenerálása', 'A mostani linkek azonnal megszűnnek: a nyitott kivetítőkön az új linket kell megnyitni. Akkor használd, ha a link illetéktelen kézbe került.', 'scrnew-ok', 'Újragenerálás')); return;
     case 'scrnew-ok': await api('POST', `/api/events/${e.id}/screen/token`); closeM(); toast('Új linkek készültek, a régiek megszűntek'); return refresh();
     case 'scrcopy': try { await navigator.clipboard.writeText(screenUrl(e, id)); toast('Link kimásolva'); } catch (_) { toast('A másolás nem sikerült, jelöld ki a linket kézzel'); } return;
-    case 'scrtheme': await api('PATCH', `/api/events/${e.id}/screen`, { theme: id }); toast(`Színkombó: ${SCR_THEMES.find((t) => t[0] === id)[1]}`); return refresh();
+    case 'scrtheme': await api('PATCH', `/api/events/${e.id}/screen`, { theme: id }); toast(`Színkombó: ${(SCR_THEMES.find((t) => t[0] === id) || ownSw((e.screen.themes || []).find((c) => c.id === id)))[1]}`); return refresh();
+    case 'scrthnew': {
+      // az éppen kiválasztott kombó színeiből indul
+      const cur = SCR_THEMES.find((t) => t[0] === e.screen.theme) || ownSw((e.screen.themes || []).find((c) => c.id === e.screen.theme) || {}) ;
+      const base = cur[2] ? cur : SCR_THEMES[0];
+      S.thd = { id: null, name: '', bg: base[2], b1: base[3], b2: base[4], b3: base[5], fl: base[6] };
+      modal(thFormV, true); $('#thname')?.focus(); return;
+    }
+    case 'scrthedit': { const c = (e.screen.themes || []).find((x) => x.id === id); if (!c) return; S.thd = { ...c }; modal(thFormV, true); return; }
+    case 'scrthsave': {
+      const d = S.thd, name = $('#thname').value.trim();
+      if (!name) return formErr('therr', 'Adj nevet a színkombónak.');
+      const body = { name, bg: d.bg, b1: d.b1, b2: d.b2, b3: d.b3, fl: d.fl };
+      try { if (d.id) await api('PUT', `/api/events/${e.id}/screen/themes/${d.id}`, body); else await api('POST', `/api/events/${e.id}/screen/themes`, body); }
+      catch (err) { return formErr('therr', err.message); }
+      closeM(); toast(d.id ? 'Színkombó mentve: pár másodpercen belül a kivetítőkön is' : `Színkombó létrehozva és kiválasztva: ${name}`); return refresh();
+    }
+    case 'scrthdel': modal(confirmV('Színkombó törlése', `A(z) „${h(S.thd.name)}” színkombó törlődik. Ha éppen ez látszik a kivetítőn, az az alap színkombóra vált.`, 'scrthdel-ok', 'Törlés')); return;
+    case 'scrthdel-ok': await api('DELETE', `/api/events/${e.id}/screen/themes/${S.thd.id}`); closeM(); S.thd = null; toast('Színkombó törölve'); return refresh();
     case 'scrping': await api('POST', `/api/events/${e.id}/screen/ping`); toast('Próbaüdvözlés elküldve: pár másodpercen belül megjelenik a kivetítőkön'); return;
     // --- szavazás
     case 'pnew': S.pd = { id: null, q: '', o: '', a: 'bent' }; modal(pollFormV); $('#pq')?.focus(); return;
@@ -1859,6 +1896,7 @@ document.addEventListener('change', async (x) => {
 });
 document.addEventListener('input', (x) => {
   const el = x.target, e = ev();
+  if (el.dataset && el.dataset.th && S.thd) { S.thd[el.dataset.th] = el.value; const pv = $('#thprev'); if (pv) pv.innerHTML = thPrev(S.thd); return; }
   if (el.id === 'q') { S.q = el.value; const t = $('#rtb'); if (t) t.innerHTML = regRows(e); return; }
   if (el.id === 'cq') { S.cq = el.value; $('#ckres').innerHTML = ckRows(e); return; }
   if (el.id === 'kq') { S.kq = el.value; const l = $('#cklist'); l.innerHTML = cloakRows(e); l.nyLast = l.innerHTML; return; }

@@ -364,6 +364,34 @@ async function step(name, fn) {
     assert.equal((await szerk('GET', `/api/events/${E}`)).data.screen.token, r2.data.token);
   });
 
+  await step('kivetítő: saját színkombók, legfeljebb 3', async () => {
+    const T = (n, bg = '#102030') => ({ name: n, bg, b1: '#aa0000', b2: '#00AA00', b3: '#0000aa', fl: '#ffee00' });
+    const tok = (await admin('GET', `/api/events/${E}`)).data.screen.token || (await szerk('POST', `/api/events/${E}/screen/token`)).data.token;
+    assert.equal((await belep('POST', `/api/events/${E}/screen/themes`, T('Tilos'))).status, 403, 'kivetítő jog nélkül nem');
+    assert.equal((await szerk('POST', `/api/events/${E}/screen/themes`, { ...T('Rossz'), bg: 'red' })).status, 400, 'csak #rrggbb');
+    assert.equal((await szerk('POST', `/api/events/${E}/screen/themes`, T(''))).status, 400, 'név kell');
+    let r = await szerk('POST', `/api/events/${E}/screen/themes`, T('Iskolai'));
+    assert.equal(r.status, 200); const c1 = r.data.id; assert.match(c1, /^c[0-9a-f]{8}$/);
+    let b = (await szerk('GET', `/api/events/${E}`)).data.screen;
+    assert.equal(b.theme, c1, 'létrehozáskor ki is választja'); assert.equal(b.themes[0].b2, '#00aa00', 'kisbetűsítve');
+    let sc = (await anon('GET', `/api/screen/${tok}`)).data; assert.equal(sc.theme, c1); assert.equal(sc.themes[0].name, 'Iskolai');
+    const c2 = (await szerk('POST', `/api/events/${E}/screen/themes`, { ...T('Világos', '#fff4e0'), use: false })).data.id;
+    const c3 = (await szerk('POST', `/api/events/${E}/screen/themes`, { ...T('Harmadik'), use: false })).data.id;
+    r = await szerk('POST', `/api/events/${E}/screen/themes`, T('Negyedik'));
+    assert.equal(r.status, 400); assert.match(r.data.error, /Legfeljebb 3/);
+    assert.equal((await szerk('GET', `/api/events/${E}`)).data.screen.theme, c1, 'use:false nem választja ki');
+    assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { theme: c2 })).status, 200, 'saját kombó kiválasztható');
+    assert.equal((await szerk('PUT', `/api/events/${E}/screen/themes/${c2}`, T('Világos 2', '#ffffff'))).status, 200);
+    assert.equal((await szerk('PUT', `/api/events/${E}/screen/themes/cnincs`, T('X'))).status, 404);
+    b = (await szerk('GET', `/api/events/${E}`)).data.screen; assert.equal(b.themes.find((x) => x.id === c2).name, 'Világos 2'); assert.equal(b.themes.find((x) => x.id === c2).bg, '#ffffff');
+    // a kiválasztott törlésekor az alapra vált
+    assert.equal((await szerk('DELETE', `/api/events/${E}/screen/themes/${c2}`)).status, 200);
+    b = (await szerk('GET', `/api/events/${E}`)).data.screen; assert.equal(b.theme, 'ejfel'); assert.deepEqual(b.themes.map((x) => x.id), [c1, c3]);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { theme: c2 })).status, 400, 'törölt kombó nem választható');
+    assert.ok((await admin('GET', `/api/events/${E}`)).data.log.some((l) => l.x === 'Saját színkombó törölve: Világos 2'));
+    for (const c of [c1, c3]) assert.equal((await szerk('DELETE', `/api/events/${E}/screen/themes/${c}`)).status, 200);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { theme: 'naplemente' })).status, 200);
+  });
   await step('szavazás: kiírás, kiküldés a bent lévőknek, szavazás a levélből, lezárás', async () => {
     assert.equal((await belep('POST', `/api/events/${E}/polls`, { question: 'X?', options: ['a', 'b'] })).status, 403);
     assert.equal((await szerk('POST', `/api/events/${E}/polls`, { question: 'Ki legyen a bálkirálynő?', options: ['Anna'] })).status, 400);

@@ -764,3 +764,23 @@ a.ghost,a.btn{text-decoration:none}
 .thsw:hover i{outline-color:var(--ink)}
 .thsw.on i{outline:3px solid var(--ink);outline-offset:2px}
 .thsw.on span{font-weight:600}
+/* saját színkombók */
+.thc{display:grid;gap:2px;align-content:start}
+.thedit{justify-self:start;font-size:12.5px}
+.thnew{display:grid;gap:6px;align-content:start;padding:0;border:0;background:none;font:inherit;font-size:13px;color:var(--mut);cursor:pointer;text-align:left}
+.thnew i{display:grid;place-items:center;aspect-ratio:16/10;border-radius:6px;border:1px dashed var(--line2);font-style:normal;font-size:28px;font-weight:300}
+.thnew:hover{color:var(--ink)}
+.thnew:hover i{border-color:var(--ink)}
+.thform{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin-top:14px;align-items:start}
+.thcols{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin:14px 0}
+.thcol{display:flex;align-items:center;gap:8px}
+.thcol input{width:42px;height:34px;padding:2px;min-height:0;flex:none;cursor:pointer}
+.thcol span{margin:0;color:var(--ink);font-weight:400;font-size:13px}
+.thpv{position:relative;aspect-ratio:16/10;border-radius:8px;overflow:hidden;isolation:isolate;outline:1px solid var(--line)}
+.thpv i{position:absolute;width:62%;aspect-ratio:1;border-radius:50%;filter:blur(26px);opacity:.85}
+.thpv b{position:absolute;width:34%;aspect-ratio:1.2;right:10%;top:16%;border-radius:42% 58% 63% 37% / 41% 44% 56% 59%;filter:blur(12px);opacity:.85}
+.thpt{position:absolute;left:8%;bottom:11%;display:grid;gap:6px;justify-items:start;z-index:1}
+.thpt small{font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;padding:3px 8px;border-radius:99px}
+.thpt strong{font-size:clamp(22px,3vw,34px);letter-spacing:-.04em;line-height:1}
+.thpt span{border-left:4px solid;padding-left:8px;font-weight:600;font-size:14px;margin:0}
+@media(max-width:700px){.thform{grid-template-columns:minmax(0,1fr)}}

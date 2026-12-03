@@ -146,10 +146,23 @@ function startFlows() {
   document.querySelectorAll('.flow:not([data-on])').forEach((el) => { el.dataset.on = '1'; flowOne(el, true); });
 }
 const qt = new URLSearchParams(location.search).get('t');
+// saját színkombó: a színek CSS-változóként a body-ra kerülnek; a szöveg színe az alapszín világosságából
+const lum = (hex) => { const n = parseInt(String(hex).slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+function themeVars(t) {
+  const light = lum(t.bg) > 0.35;
+  // világos alapon a túl világos folyó szín nem olvasható kiemelésnek: ott az első folt a kiemelés
+  return { '--bg': t.bg, '--b1': t.b1, '--b2': t.b2, '--b3': t.b3, '--b4': t.b1, '--fl': t.fl, '--sh': light && lum(t.fl) > 0.5 ? t.b1 : t.fl, '--ink': light ? '#1a1a1a' : '#ffffff', '--dark': light ? '0' : '1' };
+}
 function applyTheme() {
   // a ?t= paraméterrel tévénként más színkombó is kérhető
-  const t = THEMES.includes(qt) ? qt : THEMES.includes(D && D.theme) ? D.theme : 'ejfel';
-  if (document.body.dataset.theme !== t) document.body.dataset.theme = t;
+  const own = (D && D.themes) || [], ok = (x) => THEMES.includes(x) || own.some((c) => c.id === x);
+  const t = ok(qt) ? qt : ok(D && D.theme) ? D.theme : 'ejfel';
+  const c = own.find((x) => x.id === t), key = c ? JSON.stringify(c) : t, b = document.body;
+  if (b.dataset.tk === key) return;
+  b.dataset.tk = key;
+  for (const k of ['--bg', '--b1', '--b2', '--b3', '--b4', '--fl', '--sh', '--ink', '--dark']) b.style.removeProperty(k);
+  if (c) { b.dataset.theme = 'sajat'; for (const [k, v] of Object.entries(themeVars(c))) b.style.setProperty(k, v); }
+  else b.dataset.theme = t;
 }
 
 let built = false, slot = 'B', shownKey = null;

@@ -277,3 +277,7 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_wait_subject text;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_wait_body text;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_poll_subject text;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_poll_body text;
+
+-- Saját kivetítő-színkombók eseményenként (legfeljebb 3): [{id, name, bg, b1, b2, b3, fl}], színek #rrggbb.
+-- A kiválasztott saját kombó azonosítója a screen_theme-be kerül (pl. "c1a2b3").
+ALTER TABLE events ADD COLUMN IF NOT EXISTS screen_themes jsonb NOT NULL DEFAULT '[]';

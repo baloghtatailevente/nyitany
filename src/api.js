@@ -215,7 +215,7 @@ R('POST', '/api/events', 'admin', async (ctx) => {
        VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, 'Hozzájárulok, hogy a szervezők a megadott adataimat az esemény lebonyolításához kezeljék.'),COALESCE($8,30),$9,$10,$11,$12) RETURNING id`,
       [o.name, slug, o.event_date, o.event_time || '', o.venue, o.capacity, src ? src.gdpr_text : null, src ? src.gdpr_days : null, m.confirm_subject, m.confirm_body, m.pre_subject, m.pre_body]);
     if (src) {
-      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9, features_off=$10, mail_wait_subject=$11, mail_wait_body=$12, mail_poll_subject=$13, mail_poll_body=$14 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on, src.features_off || [], src.mail_wait_subject, src.mail_wait_body, src.mail_poll_subject, src.mail_poll_body]);
+      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9, features_off=$10, mail_wait_subject=$11, mail_wait_body=$12, mail_poll_subject=$13, mail_poll_body=$14, screen_themes=$15::jsonb WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on, src.features_off || [], src.mail_wait_subject, src.mail_wait_body, src.mail_poll_subject, src.mail_poll_body, JSON.stringify(src.screen_themes || [])]);
       await t.run('INSERT INTO ticket_types (event_id, name, price, quota, sort) SELECT $1, name, price, quota, sort FROM ticket_types WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO form_fields (event_id, key, label, type, required, who, options, locked, sort) SELECT $1, key, label, type, required, who, options, locked, sort FROM form_fields WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO seat_tables (event_id, name, shape, seats, x, y) SELECT $1, name, shape, seats, x, y FROM seat_tables WHERE event_id=$2 ORDER BY id', [e.id, src.id]);
@@ -287,7 +287,7 @@ async function bundle(eid, acc) {
     id: String(e.id), name: e.name, slug: e.slug, date: isoDate(e.event_date), time: e.event_time, venue: e.venue, cap: e.capacity,
     support: { on: e.support_on, name: e.support_name, price: Number(e.support_price) },
     room: { items: e.room_items || null, ver: Number(e.room_ver) },
-    screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme } : null,
+    screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme, themes: e.screen_themes || [] } : null,
     files: files.files, folders: files.folders, fused: files.used, fpeople: files.people,
     polls,
     open: e.is_open, waitOn: e.waitlist_on, anon: e.anonymized, off: e.features_off || [],
@@ -976,10 +976,58 @@ R('PATCH', '/api/events/:eid/screen', 'user', async (ctx) => {
   }
   if (b.names !== undefined) await db.run('UPDATE events SET screen_names=$2 WHERE id=$1', [eid, !!b.names]);
   if (b.theme !== undefined) {
-    if (!SCREEN_THEMES.includes(b.theme)) throw bad('Ismeretlen színkombó.');
+    const own = (await db.one('SELECT screen_themes FROM events WHERE id=$1', [eid])).screen_themes || [];
+    if (!SCREEN_THEMES.includes(b.theme) && !own.some((t) => t.id === b.theme)) throw bad('Ismeretlen színkombó.');
     await db.run('UPDATE events SET screen_theme=$2 WHERE id=$1', [eid, b.theme]);
   }
   await log(db, eid, ctx.user.name, 'Kivetítő beállításai módosítva');
+  return { ok: true };
+});
+// --- saját színkombók (eseményenként legfeljebb 3)
+const SCREEN_THEMES_MAX = 3;
+const HEX = /^#[0-9a-f]{6}$/i;
+function themeInput(b) {
+  const name = str(b.name, 'színkombó neve', { min: 1, max: 40 });
+  const o = { name };
+  for (const k of ['bg', 'b1', 'b2', 'b3', 'fl']) {
+    if (!HEX.test(String(b[k] || ''))) throw bad('Hibás szín: ' + k);
+    o[k] = String(b[k]).toLowerCase();
+  }
+  return o;
+}
+async function ownThemes(eid) { return (await db.one('SELECT screen_themes FROM events WHERE id=$1', [eid])).screen_themes || []; }
+const saveThemes = (eid, list) => db.run('UPDATE events SET screen_themes=$2::jsonb WHERE id=$1', [eid, JSON.stringify(list)]);
+R('POST', '/api/events/:eid/screen/themes', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'kivetito');
+  const t = themeInput(ctx.body), list = await ownThemes(eid);
+  if (list.length >= SCREEN_THEMES_MAX) throw bad(`Legfeljebb ${SCREEN_THEMES_MAX} saját színkombó lehet. Törölj vagy írj át egy meglévőt.`);
+  t.id = 'c' + crypto.randomBytes(4).toString('hex');
+  await saveThemes(eid, [...list, t]);
+  // az új kombó rögtön ki is lesz választva
+  if (ctx.body.use !== false) await db.run('UPDATE events SET screen_theme=$2 WHERE id=$1', [eid, t.id]);
+  await log(db, eid, ctx.user.name, `Saját színkombó létrehozva: ${t.name}`);
+  return { id: t.id };
+});
+R('PUT', '/api/events/:eid/screen/themes/:tid', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'kivetito');
+  const list = await ownThemes(eid), i = list.findIndex((t) => t.id === ctx.params.tid);
+  if (i < 0) throw notFound('színkombó');
+  list[i] = { ...themeInput(ctx.body), id: list[i].id };
+  await saveThemes(eid, list);
+  await log(db, eid, ctx.user.name, `Saját színkombó módosítva: ${list[i].name}`);
+  return { ok: true };
+});
+R('DELETE', '/api/events/:eid/screen/themes/:tid', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'kivetito');
+  const list = await ownThemes(eid), t = list.find((x) => x.id === ctx.params.tid);
+  if (!t) throw notFound('színkombó');
+  await saveThemes(eid, list.filter((x) => x !== t));
+  // ha ez volt kiválasztva, a kivetítő az alap színkombóra vált
+  await db.run(`UPDATE events SET screen_theme='ejfel' WHERE id=$1 AND screen_theme=$2`, [eid, t.id]);
+  await log(db, eid, ctx.user.name, `Saját színkombó törölve: ${t.name}`);
   return { ok: true };
 });
 /** Próbaüdvözlés: a kivetítők néhány másodpercig egy próbavendéget mutatnak. */
@@ -1024,7 +1072,7 @@ R('GET', '/api/screen/:token', 'public', async (ctx) => {
   }
   return {
     name: e.name, date: isoDate(e.event_date), time: e.event_time, venue: e.venue,
-    msgs: e.screen_msgs || [], names, theme: e.screen_theme,
+    msgs: e.screen_msgs || [], names, theme: e.screen_theme, themes: e.screen_themes || [],
     room: e.room_items || null,
     tables: tables.map((t) => ({ id: String(t.id), name: t.name, shape: t.shape, seats: Number(t.seats), x: Number(t.x), y: Number(t.y) })),
     arrivals: arr, inn: Number(cnt.inn), total: Number(cnt.total),
