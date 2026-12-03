@@ -61,7 +61,15 @@ button,input,select,textarea{font:inherit;color:inherit}
 .railtop{padding:22px 20px 18px}
 .logo{font-size:17px;font-weight:700;letter-spacing:-.02em;color:var(--ink);text-decoration:none;display:flex;align-items:center;gap:9px}
 .logo i{width:12px;height:12px;background:var(--red);display:block;flex:none}
+/* fő menü: külön doboz ikonokkal, hogy ne keveredjen az esemény füleivel */
+.railmain{display:flex;flex-direction:column;gap:2px;margin:0 12px 14px;padding:5px;background:var(--soft);border:1px solid var(--line)}
+.railmain button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;color:var(--ink);padding:0 10px;min-height:36px;cursor:pointer;font-size:14px;font-weight:500;border-radius:var(--r)}
+.railmain button:hover{background:var(--fl1)}
+.railmain button.on{background:var(--bg);box-shadow:0 0 0 1px var(--line2);font-weight:600}
+.ri{width:18px;height:18px;flex:none;fill:currentColor}
+.railmain .bk,.railcur{display:none}
 .railmid{flex:1;overflow:auto;padding:0 12px 12px;scrollbar-width:thin}
+.rail.inev .railev{margin-top:0}
 .railnav{display:flex;flex-direction:column}
 .railnav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;color:var(--mut);padding:0 8px 0 10px;min-height:34px;cursor:pointer;font-size:14px;position:relative}
 .railnav button:hover{color:var(--ink)}
@@ -434,7 +442,17 @@ a.ghost,a.btn{text-decoration:none}
   .railbot .ver:not(.new){display:none}
   .railbot .tbtn{width:auto;padding:0 6px}
   .railbot .tbtn span{display:none}
-  .railmid{order:3;flex-basis:100%;display:flex;gap:14px;align-items:center;overflow-x:auto;overflow-y:hidden;padding:0 0 0;scrollbar-width:none;border-top:1px solid var(--line)}
+  .rail{row-gap:0}
+  /* fő menü: saját, szürke sáv a fejléc alatt; eseményen belül csak vissza-gomb és az esemény neve */
+  .railmain{order:3;flex-basis:calc(100% + 2 * max(12px,2vw));flex-direction:row;align-items:center;gap:6px;margin:0 calc(-1 * max(12px,2vw));padding:6px max(12px,2vw);border:0;border-top:1px solid var(--line);background:var(--soft)}
+  .railmain button{width:auto;flex:none;min-height:36px;padding:0 12px}
+  .rail.inev .railmain button[data-act=users]{display:none}
+  .rail.inev .railmain button[data-act=home]{background:var(--bg);box-shadow:0 0 0 1px var(--line2);padding:0 12px 0 6px;gap:4px}
+  .rail.inev .railmain .bk{display:block}
+  .rail.inev .railmain button[data-act=home] .ri:not(.bk){display:none}
+  .rail.inev .railcur{display:block;flex:1;min-width:0;margin-left:6px;padding-left:12px;border-left:1px solid var(--line2);font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rail.noev .railmid{display:none}
+  .railmid{order:4;flex-basis:100%;display:flex;gap:14px;align-items:center;overflow-x:auto;overflow-y:hidden;padding:0 0 0;scrollbar-width:none;border-top:1px solid var(--line2)}
   .railmid::-webkit-scrollbar{display:none}
   .railnav{flex-direction:row;gap:2px;flex:none}
   .railnav button{width:auto;flex:none;min-height:44px;border-bottom:2px solid transparent;padding:0 8px;gap:6px;white-space:nowrap}

@@ -138,7 +138,9 @@ const SHOTS = process.env.SHOTS || '/tmp/shots';
   assert.ok(overflow <= 1, 'vízszintes görgetés mobilon: ' + overflow);
   ok('mobilon nincs vízszintes kilógás');
 
-  await page.click('[data-act=users]');
+  // telefonon eseményen belül csak a vissza-gomb látszik; a Felhasználók az eseménylistáról érhető el
+  await page.click('.railmain [data-act=home]');
+  await page.click('.railmain [data-act=users]');
   await page.waitForSelector('h1:has-text("Felhasználók")');
   ok('felhasználók oldal');
 

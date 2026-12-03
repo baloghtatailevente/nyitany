@@ -190,16 +190,23 @@ function rail() {
     if (e.files && e.files.length) cnt.fajl = [e.files.length, false];
   }
   const c = (k) => (cnt[k] ? `<span class="cnt ${cnt[k][1] ? 'hot' : ''}">${cnt[k][0]}</span>` : '');
-  return `<aside class="rail">
+  // A fő menü (Események, Felhasználók) külön dobozban, ikonokkal, hogy ne keveredjen az esemény füleivel.
+  // Telefonon saját sávot kap: eseményen belül csak egy „‹ Események” vissza-gomb és az esemény neve.
+  return `<aside class="rail ${e ? 'inev' : 'noev'}">
 <div class="railtop"><a class="logo" href="#" data-act="home">${LOGO}Nyitány</a></div>
+${S.offline ? '' : `<nav class="railmain" aria-label="Fő menü"><button data-act="home" class="${S.view !== 'users' && !e ? 'on' : ''}" ${e ? 'aria-label="Vissza az eseményekhez"' : ''}>${RICO.back}${RICO.ev}<span>Események</span></button>${isAdmin() ? `<button data-act="users" class="${S.view === 'users' ? 'on' : ''}">${RICO.us}<span>Felhasználók</span></button>` : ''}${e ? `<span class="railcur" title="${h(e.name)}">${h(e.name)}</span>` : ''}</nav>`}
 <div class="railmid">
-${S.offline ? '' : `<nav class="railnav" aria-label="Fő menü"><button data-act="home" class="${S.view !== 'users' && !e ? 'on' : ''}">Események</button>${isAdmin() ? `<button data-act="users" class="${S.view === 'users' ? 'on' : ''}">Felhasználók</button>` : ''}</nav>`}
 ${e ? `<div class="railev" title="${h(e.name)}"><small>${h(whenTxt(daysTo(e.date)))}</small><b>${h(e.name)}</b></div>
 <nav class="railnav tabs" aria-label="Esemény menü">${T.map((t) => `<button data-act="tab" data-id="${t[0]}" class="${S.tab === t[0] ? 'on' : ''}">${t[1]}${c(t[0])}</button>`).join('')}</nav>` : ''}
 </div>
 <div class="railbot">${themeBtn()}<div class="me" title="${h(S.me.email)}"><span class="av">${h(ini(S.me.name))}</span><span class="mename">${h(S.me.name)}<small>${isAdmin() ? 'Adminisztrátor' : 'Segéd'}</small></span></div><div class="railacts"><button class="ghost sm" data-act="pw">Jelszó</button><button class="ghost sm" data-act="logout">Kilépés</button></div>${verV()}</div>
 </aside>`;
 }
+const RICO = {
+  ev: '<svg class="ri" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zM5 9v10h14V9z"/></svg>',
+  us: '<svg class="ri" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm-7 9v-1.5C2 15.5 5.6 14 9 14s7 1.5 7 4.5V20zm15.5-9a3 3 0 1 1 0-6 3 3 0 0 1 0 6zM18 20v-1.5c0-1.6-.6-2.9-1.6-3.9 2.6.4 5.6 1.6 5.6 3.9V20z"/></svg>',
+  back: '<svg class="ri bk" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>',
+};
 /** Verziócímke; ha közben új verzió került ki, frissítés gombbá válik. */
 function verV() {
   if (VER.fresh) return `<button class="ver new" data-act="appreload" title="Most: ${h(VER.label)}, új: ${h(VER.fresh)}">Új verzió: frissítés</button>`;

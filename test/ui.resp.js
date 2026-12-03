@@ -67,7 +67,7 @@ const PROBE = () => {
   }
 
   // 2b) a felső menüszalag gombjai egymásra csúsznak-e (külön nav-okban is)
-  const navbtn = [...document.querySelectorAll('.railmid button')].filter((el) => el.getClientRects().length);
+  const navbtn = [...document.querySelectorAll('.railmid button, .railmain button')].filter((el) => el.getClientRects().length);
   for (let i = 0; i < navbtn.length; i++) for (let j = i + 1; j < navbtn.length; j++) {
     const a = navbtn[i].getBoundingClientRect(), b = navbtn[j].getBoundingClientRect();
     const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
