@@ -82,11 +82,17 @@ const SHOTS = process.env.SHOTS || '/tmp/shots';
   ok('beléptetés kóddal, dupla beléptetés jelzése');
   await page.screenshot({ path: SHOTS + '/3-beleptetes.png' });
 
-  await page.click('[data-act=tab][data-id=email]');
+  // a sablon a Beállítások E-mail sablonok fülén szerkeszthető, a kiküldés az E-mail lapon
+  await page.click('[data-act=tab][data-id=beall]');
+  await page.click('[data-act=stab][data-id=mail]');
+  await page.click('[data-act=mtpl][data-id=pre]');
   await page.waitForSelector('#mailprev .mail');
   await page.fill('#mbody', 'Szia {név}! Asztal: {asztal}');
   await page.waitForSelector('#mailprev:has-text("Szia Szabó Eszter! Asztal:")');
   await page.locator('#mbody').dispatchEvent('change');
+  await page.waitForSelector('.toast:has-text("Sablon mentve")');
+  await page.click('[data-act=tab][data-id=email]');
+  await page.waitForSelector('#mailprev:has-text("Szia Szabó Eszter! Asztal:")');
   await page.click('[data-act=sendpre]');
   await page.click('[data-act=sendpre-ok]');
   await page.waitForSelector('.toast');

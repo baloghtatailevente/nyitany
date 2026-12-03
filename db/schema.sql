@@ -271,3 +271,9 @@ CREATE TABLE IF NOT EXISTS file_folders (
 CREATE INDEX IF NOT EXISTS file_folders_event_idx ON file_folders (event_id, parent_id);
 ALTER TABLE event_files ADD COLUMN IF NOT EXISTS folder_id integer REFERENCES file_folders(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS event_files_folder_idx ON event_files (folder_id);
+
+-- A várólistás és a szavazólevél sablonja eseményenként. NULL: az alapszöveg (src/defaults.js).
+ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_wait_subject text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_wait_body text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_poll_subject text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_poll_body text;

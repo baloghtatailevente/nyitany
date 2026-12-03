@@ -194,7 +194,7 @@ function eventInput(b, partial) {
   if (has('supportOn')) o.support_on = !!b.supportOn;
   if (has('supportName')) o.support_name = str(b.supportName, 'támogatói jegy neve', { min: 1, max: 120 });
   if (has('supportPrice')) o.support_price = int(b.supportPrice, 'támogatói jegy ára', { min: 0, max: 10_000_000 });
-  for (const [k, col] of [['confirmSubject', 'mail_confirm_subject'], ['confirmBody', 'mail_confirm_body'], ['preSubject', 'mail_pre_subject'], ['preBody', 'mail_pre_body']])
+  for (const [k, col] of D.templates.flatMap((t) => [[t.key + 'Subject', `mail_${t.key}_subject`], [t.key + 'Body', `mail_${t.key}_body`]]))
     if (has(k)) o[col] = str(b[k], 'e-mail sablon', { min: 1, max: col.endsWith('subject') ? 300 : 20000 });
   return o;
 }
@@ -215,7 +215,7 @@ R('POST', '/api/events', 'admin', async (ctx) => {
        VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, 'Hozzájárulok, hogy a szervezők a megadott adataimat az esemény lebonyolításához kezeljék.'),COALESCE($8,30),$9,$10,$11,$12) RETURNING id`,
       [o.name, slug, o.event_date, o.event_time || '', o.venue, o.capacity, src ? src.gdpr_text : null, src ? src.gdpr_days : null, m.confirm_subject, m.confirm_body, m.pre_subject, m.pre_body]);
     if (src) {
-      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9, features_off=$10 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on, src.features_off || []]);
+      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9, features_off=$10, mail_wait_subject=$11, mail_wait_body=$12, mail_poll_subject=$13, mail_poll_body=$14 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on, src.features_off || [], src.mail_wait_subject, src.mail_wait_body, src.mail_poll_subject, src.mail_poll_body]);
       await t.run('INSERT INTO ticket_types (event_id, name, price, quota, sort) SELECT $1, name, price, quota, sort FROM ticket_types WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO form_fields (event_id, key, label, type, required, who, options, locked, sort) SELECT $1, key, label, type, required, who, options, locked, sort FROM form_fields WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO seat_tables (event_id, name, shape, seats, x, y) SELECT $1, name, shape, seats, x, y FROM seat_tables WHERE event_id=$2 ORDER BY id', [e.id, src.id]);
@@ -294,7 +294,9 @@ async function bundle(eid, acc) {
     // várólista: a jelentkezések kezelője látja (a vendégek adataival együtt)
     wait: wait.map((w) => ({ id: String(w.id), n: w.name, email: w.email, a: w.answers || {}, c: w.tickets || {}, ppl: Number(w.people), st: w.status, rid: w.reg_id ? String(w.reg_id) : null, t: ms(w.created_at), doneT: ms(w.done_at), by: w.done_by })), lvl: acc.lvl, perms: acc.perms, smtp: mail.smtpConfigured(),
     gdpr: { text: e.gdpr_text, days: e.gdpr_days },
-    mails: { confirm: { subject: e.mail_confirm_subject, body: e.mail_confirm_body }, pre: { subject: e.mail_pre_subject, body: e.mail_pre_body } },
+    // a vendégeknek menő levelek sablonjai (ami nincs átírva, az az alapszöveg), az alapszövegek és a beszúrható mezők
+    mails: Object.fromEntries(D.templates.map((t) => [t.key, mail.tplOf(e, t.key)])),
+    mailTpls: D.templates.map((t) => ({ key: t.key, name: t.name, when: t.when, vars: t.vars, def: { subject: D.mails[t.key + '_subject'], body: D.mails[t.key + '_body'] } })),
     staff: acc.lvl === 'admin' ? staff.map((s) => ({ u: String(s.user_id), p: cleanPerms(s.perms) })) : [],
     tts: tts.map((t) => ({ id: String(t.id), name: t.name, price: Number(t.price), quota: t.quota == null ? null : Number(t.quota) })),
     fields: fields.map((f) => ({ id: f.key, label: f.label, type: f.type, req: f.required, who: f.who, opts: f.options || [], lock: f.locked })),
@@ -1105,7 +1107,7 @@ R('DELETE', '/api/polls/:pid', 'user', async (ctx) => {
 R('POST', '/api/polls/:pid/send', 'user', async (ctx) => {
   const { pid, eid, p } = await pollOf(ctx);
   if (p.status === 'closed') throw bad('A lezárt szavazásra már nem lehet szavazólapot küldeni.');
-  const e = await db.one('SELECT name, anonymized FROM events WHERE id=$1', [eid]);
+  const e = await db.one('SELECT * FROM events WHERE id=$1', [eid]);
   if (e.anonymized) throw bad('Ez az esemény már lezárult.');
   const base = appUrl(ctx.req);
   const made = await db.tx(async (t) => {
@@ -1121,7 +1123,7 @@ R('POST', '/api/polls/:pid/send', 'user', async (ctx) => {
     if (out.length) await log(t, eid, ctx.user.name, `Szavazólap kiküldve ${out.length} címzettnek: ${p.question}`);
     return out;
   });
-  for (const g of made) await mail.sendPoll({ eventId: eid, eventName: e.name, guestId: g.id, name: g.name, email: g.email, question: p.question, options: p.options, url: `${base}/sz/${g.token}`, sentBy: ctx.user.name });
+  for (const g of made) await mail.sendPoll({ event: e, guestId: g.id, name: g.name, email: g.email, question: p.question, options: p.options, url: `${base}/sz/${g.token}`, sentBy: ctx.user.name });
   return { queued: made.length, smtp: mail.smtpConfigured() };
 });
 R('POST', '/api/polls/:pid/close', 'user', async (ctx) => {
@@ -1469,9 +1471,7 @@ R('POST', '/api/public/:slug/waitlist', 'public', async (ctx) => {
     await log(t, e.id, 'Jelentkezési oldal', `Várólistára jelentkezett: ${gs[0].name} (${gs.length} fő)`);
     return { name: gs[0].name, email: gs[0].a.email || '', people: gs.length, pos };
   });
-  if (res.email) await mail.sendNotice({ eventId: e.id, eventName: e.name, name: res.name, email: res.email, template: 'varolista', sentBy: 'Jelentkezési oldal',
-    subject: `Várólista: ${e.name}`,
-    text: `Kedves ${res.name}!\n\nAz esemény jelenleg betelt, ezért felírtunk a várólistára (${res.people} fő). Most a(z) ${res.pos}. vagy a sorban.\n\nHa felszabadul hely, a szervezők felvesznek, és e-mailben megkapod a visszaigazolást a QR-kódos ${res.people > 1 ? 'belépőkkel' : 'belépővel'}. Addig nincs teendőd.\n\nÜdvözlettel:\na szervezők` });
+  if (res.email) await mail.sendWaitlist({ event: e, name: res.name, email: res.email, people: res.people, pos: res.pos });
   return { ok: true, email: res.email, pos: res.pos };
 });
 /** Felvétel a várólistáról: rendes jelentkezés lesz belőle (a hely és a jegykeret ellenőrzésével), a vendég megkapja a visszaigazolást. */

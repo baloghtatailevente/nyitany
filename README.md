@@ -15,7 +15,7 @@ Bálok és rendezvények jelentkezői, befizetései, ülésrendje és beléptet�
 - **Rajzolható terem**: az ülésrend grafikus nézetében a *Terem szerkesztése* gombbal téglalapot, ellipszist, vonalat, nyilat, szabadkézi vonalat és feliratot rajzolhatsz (színpad, bár, ruhatár, útvonalak). Az elemek mozgathatók, átméretezhetők, forgathatók és színezhetők; van visszavonás, rácshoz igazítás, és minden magától mentődik.
 - **Automatikus ülésrend**: egy gombbal leülteti azokat, akiknek még nincs helyük, a foglalásokat lehetőleg egy asztalnál tartva.
 - **Nyomtatható ülésrend**: asztalonkénti névsor pipálható oszloppal, és kitehető asztalkártyák.
-- **E-mail**: automatikus visszaigazolás, és bál előtti levél mindenkinek a saját nevével, asztalával és QR-kódjával.
+- **E-mail**: automatikus visszaigazolás, és bál előtti levél mindenkinek a saját nevével, asztalával és QR-kódjával. Minden vendégnek menő levél (visszaigazolás, bál előtti levél, várólista, szavazólap) szövege eseményenként átírható a Beállítások *E-mail sablonok* fülén, beszúrható mezőkkel (pl. {név}, {asztal}) és élő előnézettel; az *Alapszöveg visszaállítása* gomb visszahozza a gyári szöveget.
 - **Excel export** mindenről, az ülésrend külön is exportálható.
 - **Kivetítő és üdvözlő tévé**: a bejárati tévén vagy kivetítőn egy linkkel, bejelentkezés nélkül. Három nézete van: az épp belépő vendég neve és asztala a terem rajzán; egész este futó üdvözlőkép óra és váltakozó üzenetek mellett, ahol belépéskor az üdvözlés helyére áttűnik az érkező neve és asztala; és a szavazás állása élőben.
 - **Szavazás**: kiírod a kérdést, és egy gombbal e-mailben kiküldöd a már bent lévő vendégeknek (vagy mindenkinek). A levélben lévő gombbal szavaznak, az eredmény élőben számolódik, és a kivetítőn is mutatható.

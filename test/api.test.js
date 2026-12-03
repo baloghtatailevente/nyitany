@@ -606,6 +606,43 @@ async function step(name, fn) {
     assert.equal((await anon('POST', `/api/public/${b.slug}/waitlist`, P('Ödön', 'odon@example.hu'))).status, 400);
     await admin('DELETE', `/api/events/${W}`, { confirm: true });
   });
+  await step('e-mail sablonok: minden vendéglevél eseményenként átírható', async () => {
+    const c = await admin('POST', '/api/events', { name: 'Sablonos bál', date: '2027-05-05', venue: 'Nagyterem', cap: 1 });
+    const S = c.data.id; let b = (await admin('GET', `/api/events/${S}`)).data;
+    assert.deepEqual(b.mailTpls.map((t) => t.key), ['confirm', 'pre', 'wait', 'poll']);
+    assert.equal(b.mails.wait.subject, 'Várólista: {esemény}', 'új eseménynél az alapszöveg');
+    assert.ok(b.mailTpls.find((t) => t.key === 'poll').vars.includes('kérdés'));
+    assert.equal((await szerk('PATCH', `/api/events/${S}`, { waitSubject: 'x' })).status, 403, 'csak az admin');
+    assert.equal((await admin('PATCH', `/api/events/${S}`, { waitBody: '' })).status, 400, 'üres szöveg nem lehet');
+    assert.equal((await admin('PATCH', `/api/events/${S}`, { waitSubject: 'Telt ház – {esemény}', waitBody: 'Szia {név}! {létszám} fő, {sorszám}. hely. {helyszín}, {dátum}.' })).status, 200);
+    assert.equal((await admin('PATCH', `/api/events/${S}`, { pollSubject: 'Döntsd el: {kérdés}', pollBody: 'Hahó {név}, szavazz a(z) {esemény} kapcsán!' })).status, 200);
+    b = (await admin('GET', `/api/events/${S}`)).data;
+    assert.equal(b.mails.wait.subject, 'Telt ház – {esemény}');
+    assert.ok(b.log.some((l) => l.x === 'E-mail sablon módosítva'));
+    // a várólistás levél a saját sablonnal megy ki
+    const tt0 = b.tts[0].id, P = (n, email, extra = 0) => ({ consent: true, guests: [G(n, tt0, { email, tel: '1', menu: 'Hagyományos' }), ...Array.from({ length: extra }, () => G('', tt0))] });
+    assert.equal((await anon('POST', `/api/public/${b.slug}/register`, P('Első Ede', 'ede2@example.hu'))).status, 200);
+    await mail.idle(); let n0 = mail.__sent.length;
+    assert.equal((await anon('POST', `/api/public/${b.slug}/waitlist`, P('Várakozó Vera', 'vera@example.hu', 1))).status, 200);
+    await mail.idle(); assert.equal(mail.__sent.length, n0 + 1);
+    let m = mail.__sent.at(-1);
+    assert.equal(m.subject, 'Telt ház – Sablonos bál'); assert.match(m.text, /^Szia Várakozó Vera! 2 fő, 1. hely. Nagyterem, 2027. május 5..*.$/);
+    // a szavazólap is: a bevezető a sablonból, a kérdés és a gombok alatta
+    const row = await require('../src/db').one('SELECT * FROM events WHERE id=$1', [S]);
+    n0 = mail.__sent.length;
+    await mail.sendPoll({ event: row, guestId: null, name: 'Próba Pál', email: 'pal@example.hu', question: 'Melyik zene?', options: [{ id: 'a', label: 'Keringő' }], url: 'http://x/sz/t', sentBy: 'teszt' });
+    await mail.idle(); m = mail.__sent.at(-1); assert.equal(mail.__sent.length, n0 + 1);
+    assert.equal(m.subject, 'Döntsd el: Melyik zene?');
+    assert.equal(m.text, ['Hahó Próba Pál, szavazz a(z) Sablonos bál kapcsán!', 'Melyik zene?', 'Keringő: http://x/sz/t?v=a'].join('\n\n'));
+    assert.match(m.html, /Hahó Próba Pál/); assert.match(m.html, /Keringő/);
+    // másoláskor a sablonok is átkerülnek; visszaállítás az alapszövegre
+    const cp = (await admin('POST', '/api/events', { name: 'Sablonos bál 2', date: '2028-05-05', venue: 'Nagyterem', copyFrom: S })).data.id;
+    assert.equal((await admin('GET', `/api/events/${cp}`)).data.mails.poll.subject, 'Döntsd el: {kérdés}');
+    const def = b.mailTpls.find((t) => t.key === 'wait').def;
+    assert.equal((await admin('PATCH', `/api/events/${S}`, { waitSubject: def.subject, waitBody: def.body })).status, 200);
+    assert.deepEqual((await admin('GET', `/api/events/${S}`)).data.mails.wait, def);
+    await admin('DELETE', `/api/events/${S}`, { confirm: true }); await admin('DELETE', `/api/events/${cp}`, { confirm: true });
+  });
   await step('kikapcsolható funkciók', async () => {
     assert.deepEqual((await admin('GET', `/api/events/${E}`)).data.off, [], 'alapból minden be van kapcsolva');
     assert.equal((await szerk('PATCH', `/api/events/${E}`, { featuresOff: ['ruhatar'] })).status, 403);

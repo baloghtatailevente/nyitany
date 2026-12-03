@@ -29,6 +29,20 @@ const mails = {
   confirm_body: 'Kedves {név}!\n\nKöszönjük a jelentkezésedet, a helyedet rögzítettük.\n\nEsemény: {esemény}\nIdőpont: {dátum}\nHelyszín: {helyszín}\n\nJegyek: {jegyek}\nFizetendő: {fizetendő}, ebből befizetve: {befizetve}.\nHátralék: {hátralék}\n\nA belépéshez mutasd fel a lenti QR-kódot.\n\nÜdvözlettel:\na szervezők',
   pre_subject: 'Hamarosan találkozunk: {esemény}',
   pre_body: 'Kedves {név}!\n\nMár csak néhány nap, és kezdődik a(z) {esemény}!\n\nIdőpont: {dátum}\nHelyszín: {helyszín}\nA helyed: {asztal}\n\nA belépéshez hozd magaddal a lenti QR-kódot, telefonon is jó.\n\nVárunk szeretettel:\na szervezők',
+  wait_subject: 'Várólista: {esemény}',
+  wait_body: 'Kedves {név}!\n\nAz esemény jelenleg betelt, ezért felírtunk a várólistára ({létszám} fő). Most a(z) {sorszám}. vagy a sorban.\n\nHa felszabadul hely, a szervezők felvesznek, és e-mailben megkapod a visszaigazolást a QR-kódos belépővel. Addig nincs teendőd.\n\nÜdvözlettel:\na szervezők',
+  poll_subject: 'Szavazás: {kérdés}',
+  poll_body: 'Kedves {név}!\n\nSzavazást írtunk ki. Koppints a választásodra, és a megnyíló oldalon erősítsd meg. Amíg a szavazás nyitva van, meggondolhatod magad.',
 };
+// A vendégeknek menő levelek: kulcs, megnevezés, mikor megy ki, és a beszúrható mezők. A Beállítások
+// E-mail sablonok fülén eseményenként átírhatók (events.mail_<kulcs>_subject / _body).
+const BASE_VARS = ['név', 'esemény', 'dátum', 'helyszín'];
+const REG_VARS = [...BASE_VARS, 'asztal', 'jegyek', 'fizetendő', 'befizetve', 'hátralék', 'kód'];
+const templates = [
+  { key: 'confirm', name: 'Visszaigazolás', when: 'Automatikusan megy ki a foglalónak minden új jelentkezéskor (a várólistáról felvettnek is), és amikor a teljes összeg befizetésre kerül. A QR-kódos belépők a szöveg alá kerülnek.', vars: REG_VARS },
+  { key: 'pre', name: 'Bál előtti levél', when: 'Az E-mail lapon küldöd ki egyszerre mindenkinek, akinek van e-mail címe. Mindenki a saját nevét, asztalát és QR-kódját kapja.', vars: REG_VARS },
+  { key: 'wait', name: 'Várólista', when: 'Automatikusan megy ki, amikor valaki a betelt eseményre a várólistára jelentkezik.', vars: [...BASE_VARS, 'létszám', 'sorszám'] },
+  { key: 'poll', name: 'Szavazólap', when: 'A Szavazás lapon a Kiküldés gombbal megy ki. A kérdés és a szavazógombok automatikusan a szöveg alá kerülnek.', vars: [...BASE_VARS, 'kérdés'] },
+];
 
-module.exports = { ticketTypes, fields, tables, mails };
+module.exports = { ticketTypes, fields, tables, mails, templates };

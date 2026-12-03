@@ -50,7 +50,7 @@ new MutationObserver(() => {
 }).observe(document, { childList: true, subtree: true });
 
 // ------------------------------------------------------------------ állapot
-const S = { fdir: null, fview: (() => { try { return localStorage.getItem('ny.fview') || 'grid'; } catch (_) { return 'grid'; } })(), pv: null, stab: 'alap', kq: '', ckg: null, pd: null, upl: null, me: null, smtp: true, offline: false, syncing: false, pend: 0, list: [], users: [], view: 'events', evId: null, tab: 'attekintes', pick: new Set(), seatMode: 'graf', rf: 'mind', q: '', cq: '', sq: '', sel: null, selTable: null, tpl: 'pre', mp: null, m: null, mw: false, draft: null, scan: null, cam: null, camErr: null, camOff: false, loading: false, rEdit: false, rItems: null, rVer: 0, rSel: null, rTool: 'sel', rHist: [], rFut: [], rStat: '', rSnap: (() => { try { return localStorage.getItem('nyitany.snap') !== '0'; } catch (_) { return true; } })() };
+const S = { mt: 'confirm', fdir: null, fview: (() => { try { return localStorage.getItem('ny.fview') || 'grid'; } catch (_) { return 'grid'; } })(), pv: null, stab: 'alap', kq: '', ckg: null, pd: null, upl: null, me: null, smtp: true, offline: false, syncing: false, pend: 0, list: [], users: [], view: 'events', evId: null, tab: 'attekintes', pick: new Set(), seatMode: 'graf', rf: 'mind', q: '', cq: '', sq: '', sel: null, selTable: null, tpl: 'pre', mp: null, m: null, mw: false, draft: null, scan: null, cam: null, camErr: null, camOff: false, loading: false, rEdit: false, rItems: null, rVer: 0, rSel: null, rTool: 'sel', rHist: [], rFut: [], rStat: '', rSnap: (() => { try { return localStorage.getItem('nyitany.snap') !== '0'; } catch (_) { return true; } })() };
 let EV = null;
 // Telefonon a listás ülésrend a használható alapértelmezés: a grafikus terem 780 px széles.
 const narrow = () => window.matchMedia && window.matchMedia('(max-width:767px)').matches;
@@ -988,24 +988,56 @@ async function doSync(loud) {
 }
 
 // --- e-mail
-function mailPrev(e) {
+/** Levél előnézete egy sablonnal (k: confirm, pre, wait, poll), egy kiválasztott vendég adataival. */
+function mailPrev(e, k) {
+  const T = e.mails[k], reg = k === 'confirm' || k === 'pre';
   const all = e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests.filter((g) => g.a.email).map((g) => ({ g, r })));
-  if (!all.length) return '<div class="empty">Még nincs e-mail címmel rendelkező vendég.</div>';
-  const cur = all.find((x) => x.g.id === S.mp) || all[0], T = e.mails[S.tpl], v = vars(e, cur.r, cur.g), body = h(fill(T.body, v)).replace(/\n/g, '<br>');
-  return `<label><span>Előnézet ennek a vendégnek</span><select data-f="mp">${all.map((x) => `<option value="${x.g.id}" ${x === cur ? 'selected' : ''}>${h(x.g.n)}</option>`).join('')}</select></label>
-<div class="mail" style="margin-top:12px"><div class="mh"><div><small>Címzett</small>${h(cur.g.a.email)}</div><div><small>Tárgy</small><b>${h(fill(T.subject, v))}</b></div></div><div class="mb"><div class="mlogo">${h(e.name)}</div>${body}${(() => { const ps = cur.r.guests[0] === cur.g ? cur.r.guests : [cur.g]; return (ps.length > 1 ? `<p style="margin-top:16px"><b>${ps.length} belépő: mindenki egy kóddal lép be.</b></p>` : '') + ps.map((p, i) => `<div class="qrbox"><div class="qr" data-qr="${h(p.code)}"></div><div><b>${ps.length > 1 ? `${i + 1}. belépő` : 'Belépőkód'}</b><br><span class="mono">${h(p.code)}</span></div></div>`).join(''); })()}</div></div>`;
+  if (reg && !all.length) return '<div class="empty">Még nincs e-mail címmel rendelkező vendég.</div>';
+  const cur = all.find((x) => x.g.id === S.mp) || all[0] || null;
+  const base = { 'név': cur ? cur.g.n : 'Minta Vendég', 'esemény': e.name, 'dátum': dd(e.date) + (e.time ? ', ' + e.time : ''), 'helyszín': e.venue };
+  let v, extra = '', note = '';
+  if (reg) {
+    v = vars(e, cur.r, cur.g);
+    const ps = cur.r.guests[0] === cur.g ? cur.r.guests : [cur.g];
+    extra = (ps.length > 1 ? `<p style="margin-top:16px"><b>${ps.length} belépő: mindenki egy kóddal lép be.</b></p>` : '') + ps.map((p, i) => `<div class="qrbox"><div class="qr" data-qr="${h(p.code)}"></div><div><b>${ps.length > 1 ? `${i + 1}. belépő` : 'Belépőkód'}</b><br><span class="mono">${h(p.code)}</span></div></div>`).join('');
+  } else if (k === 'wait') {
+    v = { ...base, 'létszám': '2', 'sorszám': '1' };
+    note = 'Minta adatokkal: 2 fő, 1. a sorban.';
+  } else {
+    const p = (e.polls || [])[0], q = p ? p.q : 'Ki legyen az est bálkirálynője?', opts = p ? p.opts.map((o) => o.label) : ['Kiss Anna', 'Nagy Dóra', 'Tóth Lili'];
+    v = { ...base, 'kérdés': q };
+    extra = `<p class="mpq">${h(q)}</p>${opts.map((o) => `<div class="mpbtn">${h(o)}</div>`).join('')}<p class="sub" style="margin-top:12px;font-size:12.5px">Ezt a levelet ne továbbítsd: a gombok a te szavazatodat rögzítik.</p>`;
+    note = p ? 'A legutóbbi szavazással.' : 'Minta szavazással.';
+  }
+  const body = h(fill(T.body, v)).replace(/\n/g, '<br>');
+  return `${all.length ? `<label><span>Előnézet ennek a vendégnek</span><select data-f="mp">${all.map((x) => `<option value="${x.g.id}" ${x === cur ? 'selected' : ''}>${h(x.g.n)}</option>`).join('')}</select></label>` : ''}${note ? `<p class="sub" style="margin-top:6px">${note}</p>` : ''}
+<div class="mail" style="margin-top:12px"><div class="mh"><div><small>Címzett</small>${h(cur ? cur.g.a.email : 'vendeg@example.hu')}</div><div><small>Tárgy</small><b>${h(fill(T.subject, v))}</b></div></div><div class="mb"><div class="mlogo">${h(e.name)}</div>${body}${extra}</div></div>`;
 }
+/** Az előnézet frissítése ott, ahol éppen látszik (a sablon a doboz data-k jelzőjéből). */
+function updMailPrev(e) { const p = $('#mailprev'); if (p) { p.innerHTML = mailPrev(e, p.dataset.k); qr(); } }
 const SST = { sent: 'Elküldve', failed: 'Sikertelen', queued: 'Küldés alatt' };
 function mailV(e) {
-  const T = e.mails[S.tpl], rec = e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests), withE = rec.filter((g) => g.a.email).length, ce = can(e, 'email'), ad = lvl(e) === 'admin';
-  return `<div class="chips" style="margin-bottom:16px"><button class="chip ${S.tpl === 'pre' ? 'on' : ''}" data-act="tpl" data-id="pre">Bál előtti levél</button><button class="chip ${S.tpl === 'confirm' ? 'on' : ''}" data-act="tpl" data-id="confirm">Visszaigazolás</button></div>
-<div class="mailg"><div><p class="sub">${S.tpl === 'confirm' ? 'Automatikusan megy ki a foglalónak minden új jelentkezéskor, és amikor a teljes összeg befizetésre kerül.' : 'Egyszerre küldöd ki mindenkinek, akinek van e-mail címe. Mindenki a saját nevét, asztalát és QR-kódját kapja.'}${ad ? '' : ' A sablont az adminisztrátor szerkesztheti.'}</p>
-<label style="margin-top:14px;display:block"><span>Tárgy</span><input data-f="mail.${S.tpl}.subject" value="${h(T.subject)}" ${ad ? '' : 'readonly'}></label>
-<label style="margin-top:12px;display:block"><span>Szöveg</span><textarea id="mbody" data-f="mail.${S.tpl}.body" ${ad ? '' : 'readonly'}>${h(T.body)}</textarea></label>
-${ad ? `<small>Kattints egy mezőre, hogy a szövegbe kerüljön:</small><div class="vars">${VARS.map((k) => `<button data-act="ins" data-id="${k}">{${k}}</button>`).join('')}</div>` : ''}
-${S.tpl === 'pre' && ce ? `<div class="mf" style="justify-content:space-between"><small>${withE} címzett${rec.length - withE ? `, ${rec.length - withE} vendégnek nincs e-mail címe` : ''}</small><button class="btn" data-act="sendpre" ${withE ? '' : 'disabled'}>Kiküldés mindenkinek</button></div>` : ''}</div>
-<div id="mailprev">${mailPrev(e)}</div></div>
+  const rec = e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests), withE = rec.filter((g) => g.a.email).length, ce = can(e, 'email'), ad = lvl(e) === 'admin';
+  return `<div class="mailg"><div><h3 style="margin-top:0">Bál előtti levél</h3><p class="sub">Egyszerre küldöd ki mindenkinek, akinek van e-mail címe. Mindenki a saját nevét, asztalát és QR-kódját kapja.</p>
+<p class="sub" style="margin-top:10px">A vendégeknek menő levelek szövegét (visszaigazolás, bál előtti levél, várólista, szavazólap) ${ad ? 'a Beállítások E-mail sablonok fülén írhatod át.' : 'az adminisztrátor írhatja át a Beállításokban.'}</p>
+${ad ? '<div style="margin-top:12px"><button class="ghost sm" data-act="tab" data-id="beall.mail">Sablonok szerkesztése</button></div>' : ''}
+${ce ? `<div class="mf" style="justify-content:space-between"><small>${withE} címzett${rec.length - withE ? `, ${rec.length - withE} vendégnek nincs e-mail címe` : ''}</small><button class="btn" data-act="sendpre" ${withE ? '' : 'disabled'}>Kiküldés mindenkinek</button></div>` : ''}</div>
+<div id="mailprev" data-k="pre">${mailPrev(e, 'pre')}</div></div>
 <div class="sech" style="margin-top:22px"><h3>Elküldött levelek</h3><button class="link" data-act="reload">Frissítés</button></div>${e.sent.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Időpont</th><th>Címzett</th><th>Tárgy</th><th>Állapot</th><th>Küldte</th></tr></thead><tbody>${e.sent.slice(0, 100).map((m) => `<tr><td class="nw">${tm(m.t)}</td><td>${h(m.name)}<br><small>${h(m.to)}</small></td><td>${h(m.subj)}</td><td><span class="st-${h(m.status)}" title="${h(m.error || '')}">${SST[m.status] || h(m.status)}</span>${m.error ? `<br><small>${h(m.error)}</small>` : ''}</td><td>${h(m.by)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">Ebből az eseményből még nem ment ki levél.</p>'}`;
+}
+/** Beállítások › E-mail sablonok: minden vendégnek menő levél tárgya és szövege, élő előnézettel. */
+function mailTplV(e) {
+  const L = e.mailTpls;
+  if (!L.some((t) => t.key === S.mt)) S.mt = L[0].key;
+  const k = S.mt, T = e.mails[k], d = L.find((t) => t.key === k);
+  const changed = T.subject !== d.def.subject || T.body !== d.def.body;
+  return `<div class="chips" style="margin-bottom:18px" aria-label="Sablon">${L.map((t) => `<button class="chip ${t.key === k ? 'on' : ''}" data-act="mtpl" data-id="${t.key}">${h(t.name)}</button>`).join('')}</div>
+<div class="mailg"><div><p class="sub">${h(d.when)}</p>
+<label style="margin-top:14px;display:block"><span>Tárgy</span><input data-f="mail.${k}.subject" value="${h(T.subject)}" maxlength="300"></label>
+<label style="margin-top:12px;display:block"><span>Szöveg</span><textarea id="mbody" data-f="mail.${k}.body">${h(T.body)}</textarea></label>
+<small>Kattints egy mezőre, hogy a szövegbe kerüljön:</small><div class="vars">${d.vars.map((v) => `<button data-act="ins" data-id="${h(v)}">{${h(v)}}</button>`).join('')}</div>
+<div class="mf" style="justify-content:space-between"><small class="sub">${changed ? 'Az esemény saját szövege.' : 'Ez az alapszöveg.'}</small>${changed ? `<button class="ghost sm" data-act="mreset" data-id="${k}">Alapszöveg visszaállítása</button>` : ''}</div></div>
+<div id="mailprev" data-k="${k}">${mailPrev(e, k)}</div></div>`;
 }
 function logV(e) { return `<p class="sub" style="margin-bottom:12px">Minden változtatás ide kerül: ki, mikor, mit csinált. Törölni nem lehet.</p><div class="scroll"><table class="stack"><thead><tr><th>Időpont</th><th>Ki</th><th>Mi történt</th></tr></thead><tbody>${e.log.map((l) => `<tr><td class="nw">${tm(l.t)}</td><td class="nw">${h(l.u)}</td><td>${h(l.x)}</td></tr>`).join('')}</tbody></table></div>`; }
 
@@ -1335,7 +1367,7 @@ function staffBox(e, users) {
   return (rows || '<p class="sub">Ehhez az eseményhez még nincs segéd hozzárendelve.</p>') + `<div class="addrow">${add}</div>`;
 }
 /** A Beállítások fülei. */
-const STABS = [['alap', 'Általános'], ['jegy', 'Jegyek'], ['jel', 'Jelentkezés'], ['seged', 'Segédek'], ['adat', 'Adatvédelem']];
+const STABS = [['alap', 'Általános'], ['jegy', 'Jegyek'], ['jel', 'Jelentkezés'], ['mail', 'E-mail sablonok'], ['seged', 'Segédek'], ['adat', 'Adatvédelem']];
 function setV(e) {
   const users = S.users.filter((u) => u.role === 'user'), link = `${location.origin}/j/${e.slug}`;
   const cnt = (id) => e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests).filter((g) => g.t === id).length;
@@ -1351,6 +1383,7 @@ ${e.support.on ? `<div class="fg"><label><span>Megnevezés</span><input data-f="
     jel: () => `<div class="sec"><h3>Nyilvános jelentkezési link</h3><label class="ck" style="margin-bottom:6px"><input type="checkbox" data-f="ev.open" ${e.open ? 'checked' : ''} ${e.anon ? 'disabled' : ''}>A jelentkezés nyitva van</label>
 <label class="ck" style="margin-bottom:10px"><input type="checkbox" data-f="ev.waitlistOn" ${e.waitOn ? 'checked' : ''} ${e.anon ? 'disabled' : ''}>Várólista, ha betelt az esemény vagy egy jegytípus</label><div class="lk"><code>${h(link)}</code><button class="ghost" data-act="copylink">Link másolása</button><a class="ghost" href="/j/${h(e.slug)}" target="_blank" rel="noopener">Megnyitás</a></div></div>
 <div class="sec"><div class="sech"><h3>Jelentkezési űrlap</h3><button class="ghost sm" data-act="addfld">+ Új mező</button></div><p class="sub" style="margin-bottom:8px">A név és a jegytípus mindig kötelező. Itt állítod be, mi mást kérsz be. Minden kérdést csak a foglaló tölt ki, egyszer az egész társaságra.</p><div class="scroll"><table class="stack"><thead><tr><th>Kérdés</th><th>Típus</th><th>Lehetőségek (vesszővel)</th><th>Kötelező</th><th></th></tr></thead><tbody>${e.fields.map((f) => `<tr><td><input aria-label="Kérdés" data-f="fld.${h(f.id)}.label" value="${h(f.label)}"></td><td>${f.lock ? 'E-mail' : `<select aria-label="Típus" data-f="fld.${h(f.id)}.type">${[['text', 'Szöveg'], ['select', 'Választós'], ['checkbox', 'Igen/nem'], ['tel', 'Telefonszám'], ['email', 'E-mail']].map((o) => `<option value="${o[0]}" ${o[0] === f.type ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>`}</td><td>${f.type === 'select' ? `<input aria-label="Lehetőségek" data-f="fld.${h(f.id)}.opts" value="${h((f.opts || []).join(', '))}">` : ''}</td><td>${f.lock ? 'Foglalónak' : `<label class="ck"><input type="checkbox" data-f="fld.${h(f.id)}.req" ${f.req ? 'checked' : ''}>Igen</label>`}</td><td>${f.lock ? '' : `<button class="link" data-act="delfld" data-id="${h(f.id)}">Törlés</button>`}</td></tr>`).join('')}</tbody></table></div></div>`,
+    mail: () => mailTplV(e),
     seged: () => `<div class="sec"><h3>Segédek</h3><p class="sub" style="margin-bottom:10px">Segédenként pipáld be, mihez fér hozzá ezen az eseményen. Amihez nem, azt a lapot nem is látja, és a szerver sem engedi. A Beállítások mindig csak az adminisztrátoré.</p>${staffBox(e, users)}</div>`,
     adat: () => `<div class="sec"><h3>Adatvédelem</h3><div class="fg"><label style="grid-column:1/-1"><span>Hozzájárulás szövege a jelentkezési oldalon</span><input data-f="gdpr.text" value="${h(e.gdpr.text)}"></label><label><span>Személyes adatok törlése a bál után (nap)</span><input type="number" min="1" data-f="gdpr.days" value="${e.gdpr.days}"></label></div>
 <p class="sub" style="margin-top:8px">A megadott idő letelte után a rendszer magától anonimizálja a vendégek adatait.</p>
@@ -1720,14 +1753,19 @@ async function onAct(a, id, b, x) {
     case 'dropq-ok': { if (OFF()) OFF().dropQueue(); S.pend = 0; closeM(); toast('A sor eldobva'); try { await loadEv(); } catch (_) {} render(); return; }
     case 'camstart': return startCam();
     case 'camstop': stopCam(); S.camOff = true; render(); return;
-    case 'tpl': S.tpl = id; render(); return;
+    case 'mtpl': S.mt = id; render(); return;
+    case 'mreset': {
+      const d = e.mailTpls.find((t) => t.key === id);
+      await api('PATCH', `/api/events/${e.id}`, { [id + 'Subject']: d.def.subject, [id + 'Body']: d.def.body });
+      toast('Alapszöveg visszaállítva'); return refresh();
+    }
     case 'stab': S.stab = id; render(); return;
     case 'ins': {
       const t = $('#mbody'), k = '{' + id + '}', p = t.selectionStart ?? t.value.length;
       t.value = t.value.slice(0, p) + k + t.value.slice(t.selectionEnd ?? p);
-      e.mails[S.tpl].body = t.value; $('#mailprev').innerHTML = mailPrev(e); qr();
+      e.mails[S.mt].body = t.value; updMailPrev(e);
       t.focus(); t.selectionStart = t.selectionEnd = p + k.length;
-      await api('PATCH', `/api/events/${e.id}`, { [S.tpl + 'Body']: t.value });
+      await api('PATCH', `/api/events/${e.id}`, { [S.mt + 'Body']: t.value });
       return;
     }
     case 'sendpre': { const n = e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests).filter((g) => g.a.email).length; modal(confirmV('Bál előtti levél kiküldése', `A levél ${n} címzetthez megy ki, mindenkihez a saját nevével, asztalával és QR-kódjával. Biztosan kiküldöd?`, 'sendpre-ok', `Kiküldés (${n})`, true)); return; }
@@ -1765,11 +1803,11 @@ document.addEventListener('click', async (x) => {
 });
 
 // beállítási mezők: változáskor mentés a szerverre
-const EVMAP = { 'ev.supportOn': 'supportOn', 'ev.supportName': 'supportName', 'ev.supportPrice': 'supportPrice', 'ev.name': 'name', 'ev.date': 'date', 'ev.time': 'time', 'ev.venue': 'venue', 'ev.cap': 'cap', 'ev.open': 'open', 'ev.waitlistOn': 'waitlistOn', 'gdpr.text': 'gdprText', 'gdpr.days': 'gdprDays', 'mail.confirm.subject': 'confirmSubject', 'mail.confirm.body': 'confirmBody', 'mail.pre.subject': 'preSubject', 'mail.pre.body': 'preBody' };
+const EVMAP = { 'ev.supportOn': 'supportOn', 'ev.supportName': 'supportName', 'ev.supportPrice': 'supportPrice', 'ev.name': 'name', 'ev.date': 'date', 'ev.time': 'time', 'ev.venue': 'venue', 'ev.cap': 'cap', 'ev.open': 'open', 'ev.waitlistOn': 'waitlistOn', 'gdpr.text': 'gdprText', 'gdpr.days': 'gdprDays', 'mail.confirm.subject': 'confirmSubject', 'mail.confirm.body': 'confirmBody', 'mail.pre.subject': 'preSubject', 'mail.pre.body': 'preBody', 'mail.wait.subject': 'waitSubject', 'mail.wait.body': 'waitBody', 'mail.poll.subject': 'pollSubject', 'mail.poll.body': 'pollBody' };
 async function setF(el) {
   const e = ev(), f = el.dataset.f, p = f.split('.'), v = el.type === 'checkbox' ? el.checked : el.value;
   try {
-    if (f === 'mp') { S.mp = v; $('#mailprev').innerHTML = mailPrev(e); qr(); return; }
+    if (f === 'mp') { S.mp = v; updMailPrev(e); return; }
     if (f === 'scr.msgs') { await api('PATCH', `/api/events/${e.id}/screen`, { msgs: String(v).split('\n').map((x) => x.trim()).filter(Boolean) }); toast('Üzenetek mentve'); return refresh(); }
     if (f === 'scr.names') { await api('PATCH', `/api/events/${e.id}/screen`, { names: !!v }); toast('Mentve'); return refresh(); }
     if (p[0] === 'feat') { const off = (e.off || []).filter((k) => k !== p[1]).concat(v ? [] : [p[1]]); await api('PATCH', `/api/events/${e.id}`, { featuresOff: off }); toast(v ? 'Bekapcsolva' : 'Kikapcsolva, a lap eltűnt a menüből'); return refresh(); }
@@ -1778,7 +1816,7 @@ async function setF(el) {
     else if (p[0] === 'fld') await api('PATCH', `/api/events/${e.id}/fields/${encodeURIComponent(p[1])}`, { [p[2]]: p[2] === 'opts' ? v.split(',').map((s) => s.trim()).filter(Boolean) : v });
     else if (p[0] === 'tbl') await api('PATCH', `/api/tables/${p[1]}`, { [p[2]]: p[2] === 'seats' ? Number(v) : v });
     else if (p[0] === 'user') { await api('PATCH', `/api/users/${p[1]}`, { [p[2]]: v }); return refresh(); }
-    if (p[0] === 'mail') return; // a helyi előnézet már frissült
+    if (p[0] === 'mail') { toast('Sablon mentve'); return; } // a helyi előnézet már frissült
     toast('Mentve');
   } catch (err) { toast(err.message); }
   await refresh();
@@ -1826,7 +1864,7 @@ document.addEventListener('input', (x) => {
   if (el.id === 'kq') { S.kq = el.value; const l = $('#cklist'); l.innerHTML = cloakRows(e); l.nyLast = l.innerHTML; return; }
   if (el.id === 'sq') { S.sq = el.value; $('#uslist').innerHTML = unseatList(e); return; }
   if (el.dataset.d !== undefined && el.type !== 'checkbox' && el.tagName !== 'SELECT') return setD(el);
-  if (el.dataset.f && el.dataset.f.startsWith('mail.')) { const p = el.dataset.f.split('.'); e.mails[p[1]][p[2]] = el.value; const pv = $('#mailprev'); if (pv) { pv.innerHTML = mailPrev(e); qr(); } }
+  if (el.dataset.f && el.dataset.f.startsWith('mail.')) { const p = el.dataset.f.split('.'); e.mails[p[1]][p[2]] = el.value; updMailPrev(e); }
 });
 document.addEventListener('keydown', async (x) => {
   if (x.key === 'Escape' && S.m) closeM();

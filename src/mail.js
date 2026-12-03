@@ -2,6 +2,7 @@
 const nodemailer = require('nodemailer');
 const QRCode = require('qrcode');
 const db = require('./db');
+const D = require('./defaults');
 const { ft, huDate } = require('./util');
 
 const SMTP_HOST = process.env.SMTP_HOST || '';
@@ -59,6 +60,20 @@ function vars(ctx, guest) {
     'kód': guest.code,
   };
 }
+
+/** Egy esemény sablonja (tárgy és szöveg); ami nincs átírva, az az alapszöveg. */
+function tplOf(event, key) {
+  return {
+    subject: event[`mail_${key}_subject`] || D.mails[key + '_subject'],
+    body: event[`mail_${key}_body`] || D.mails[key + '_body'],
+  };
+}
+/** Az eseményhez tartozó, minden sablonban használható mezők. */
+const eventVars = (event) => ({
+  'esemény': event.name,
+  'dátum': huDate(event.event_date) + (event.event_time ? ', ' + event.event_time : ''),
+  'helyszín': event.venue,
+});
 
 async function loadCtx(regId) {
   const reg = await db.one('SELECT * FROM registrations WHERE id=$1', [regId]);
@@ -122,8 +137,7 @@ async function sendTemplate(regId, template, sentBy, guestIds = null) {
   if (!ctx) return 0;
   const targets = (guestIds ? ctx.guests.filter((g) => guestIds.includes(g.id)) : ctx.guests.slice(0, 1))
     .filter((g) => g.answers && g.answers.email);
-  const subjT = template === 'pre' ? ctx.event.mail_pre_subject : ctx.event.mail_confirm_subject;
-  const bodyT = template === 'pre' ? ctx.event.mail_pre_body : ctx.event.mail_confirm_body;
+  const { subject: subjT, body: bodyT } = tplOf(ctx.event, template);
   const jobs = [];
   for (const g of targets) {
     const v = vars(ctx, g);
@@ -184,20 +198,23 @@ Ha nem számítottál erre a levélre, nyugodtan hagyd figyelmen kívül.`;
  * Szavazólap egy vendégnek. A gombok a szavazóoldalt nyitják meg az adott lehetőséggel előre kijelölve;
  * a szavazat ott, egy megerősítő koppintással rögzül (a levelezők linkellenőrzője így nem szavazhat).
  */
-async function sendPoll({ eventId, eventName, guestId, name, email, question, options, url, sentBy }) {
-  const subject = `Szavazás: ${question}`.replace(/[\r\n]+/g, ' ').slice(0, 300);
+async function sendPoll({ event, guestId, name, email, question, options, url, sentBy }) {
+  const eventId = event.id, eventName = event.name, T = tplOf(event, 'poll');
+  const v = { 'név': name, ...eventVars(event), 'kérdés': question };
+  const subject = fill(T.subject, v).replace(/[\r\n]+/g, ' ').slice(0, 300);
+  const intro = fill(T.body, v);
   const row = await db.one(
     `INSERT INTO emails_sent (event_id, guest_id, to_email, to_name, subject, template, sent_by)
      VALUES ($1,$2,$3,$4,$5,'poll',$6) RETURNING id, to_email`, [eventId, guestId, email, name, subject, sentBy]);
-  const text = `Kedves ${name}!\n\nSzavazást írtunk ki:\n\n${question}\n\n${options.map((o) => `${o.label}: ${url}?v=${o.id}`).join('\n')}\n\nVálassz egy lehetőséget, és a megnyíló oldalon erősítsd meg. Amíg a szavazás nyitva van, meggondolhatod magad.\n\nÜdvözlettel:\na szervezők`;
+  const text = `${intro}\n\n${question}\n\n${options.map((o) => `${o.label}: ${url}?v=${o.id}`).join('\n')}`
   const btn = (o) => `<a href="${esc(url)}?v=${encodeURIComponent(o.id)}" style="display:block;margin:0 0 10px;padding:14px 18px;border:2px solid #7a1f3d;border-radius:10px;color:#7a1f3d;text-decoration:none;font-weight:bold;font-size:16px;text-align:center">${esc(o.label)}</a>`;
   const html = `<!doctype html><html><body style="margin:0;background:#f6eef1;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;color:#1d1318">
 <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden">
 <div style="background:#7a1f3d;color:#ffffff;padding:18px 24px;font:bold 22px Georgia,serif">${esc(eventName)}</div>
-<div style="padding:22px 24px;font-size:15px;line-height:1.6"><p style="margin:0 0 6px">Kedves ${esc(name)}!</p><p style="margin:0 0 18px">Szavazást írtunk ki:</p>
+<div style="padding:22px 24px;font-size:15px;line-height:1.6"><p style="margin:0 0 18px">${esc(intro).replace(/\n/g, '<br>')}</p>
 <p style="margin:0 0 18px;font-size:20px;font-weight:bold;line-height:1.3">${esc(question)}</p>
 ${options.map(btn).join('')}
-<p style="margin:18px 0 0;font-size:13px;color:#6e6e6e">Koppints a választásodra, és a megnyíló oldalon erősítsd meg. Amíg a szavazás nyitva van, meggondolhatod magad. Ezt a levelet ne továbbítsd: a gombok a te szavazatodat rögzítik.</p>
+<p style="margin:18px 0 0;font-size:13px;color:#6e6e6e">Ezt a levelet ne továbbítsd: a gombok a te szavazatodat rögzítik.</p>
 </div></div></body></html>`;
   queue([async () => {
     if (!transport) { await db.run(`UPDATE emails_sent SET status='failed', error=$2 WHERE id=$1`, [row.id, 'Nincs beállítva SMTP szerver (SMTP_HOST)']); return; }
@@ -233,6 +250,13 @@ async function sendNotice({ eventId, eventName, guestId = null, name, email, sub
   }]);
 }
 
+/** Visszaigazolás a várólistára feliratkozónak, az esemény sablonjával. */
+function sendWaitlist({ event, name, email, people, pos }) {
+  const T = tplOf(event, 'wait');
+  const v = { 'név': name, ...eventVars(event), 'létszám': String(people), 'sorszám': String(pos) };
+  return sendNotice({ eventId: event.id, eventName: event.name, name, email, template: 'varolista', sentBy: 'Jelentkezési oldal', subject: fill(T.subject, v), text: fill(T.body, v) });
+}
+
 // Egyszerű sor: egyszerre egy levél megy ki, hogy az SMTP szolgáltató ne fojtsa vissza.
 const pending = [];
 let running = false;
@@ -250,4 +274,4 @@ function queue(jobs) {
 }
 const idle = () => new Promise((r) => { const t = setInterval(() => { if (!running && !pending.length) { clearInterval(t); r(); } }, 50); });
 
-module.exports = { __sent: testSent, sendTemplate, sendWelcome, sendPoll, sendNotice, VARS, fill, vars, smtpConfigured: () => !!transport, idle };
+module.exports = { __sent: testSent, sendTemplate, sendWelcome, sendPoll, sendNotice, sendWaitlist, tplOf, VARS, fill, vars, smtpConfigured: () => !!transport, idle };
