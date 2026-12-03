@@ -452,6 +452,10 @@ tbody tr:last-child td{border-bottom:0}
 .loading{padding:72px 16px;display:grid;justify-items:center;gap:14px;color:var(--mut);font-size:13px;letter-spacing:.04em;opacity:0;animation:ldin .4s ease-out .18s forwards}
 .loading.sm{padding:32px 16px;gap:10px}
 #app>.loading{min-height:70vh;align-content:center;padding-block:0}
+/* indulóképernyő: azonnal látszik (nincs beúszási késleltetés), az app az első kirajzoláskor tünteti el */
+#splash{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:var(--bg);transition:opacity .35s ease,visibility .35s}
+#splash .loading{animation:none;opacity:1;padding:0}
+#splash.out{opacity:0;visibility:hidden;pointer-events:none}
 /* betöltésjelző: kerek asztal, a székeken körbefutó hullám (a gyors betöltésnél nem villan be: késleltetve úszik be) */
 .ldr{width:56px;height:56px;overflow:visible}
 .loading.sm .ldr{width:36px;height:36px}

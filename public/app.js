@@ -1508,7 +1508,16 @@ const LDR = '<svg class="ldr" viewBox="0 0 48 48" aria-hidden="true"><circle cla
 const loaderV = (text = 'Betöltés…', sm) => `<div class="loading${sm ? ' sm' : ''}" role="status">${LDR}<span>${text}</span></div>`;
 const formErr = (id, msg) => { const p = $('#' + id); if (p) { p.hidden = false; p.textContent = msg; } };
 
+/** Indulóképernyő: megnyitáskor (weben és telepített appként is) legalább fél másodpercig a betöltésjelző
+    látszik, aztán finoman eltűnik. Ha a betöltés tovább tart, addig marad, amíg az első kép el nem készül. */
+const SPLASH_MS = 500;
+function hideSplash() {
+  const sp = $('#splash'); if (!sp || sp.dataset.out) return;
+  sp.dataset.out = '1';
+  setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 400); }, Math.max(0, SPLASH_MS - performance.now()));
+}
 function render() {
+  hideSplash();
   const a = $('#app');
   if (!S.me) { stopCam(); a.innerHTML = loginV(); return; }
   if (S.view !== 'event' || !scanTab()) stopCam();
