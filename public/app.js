@@ -791,7 +791,26 @@ async function seatItem(item, tid) {
 }
 
 // --- beléptetés
-function scanV() { const r = S.scan; if (!r) return ''; return `<div class="sr sr-${r.k}"><b>${h(r.t)}</b>${r.d ? `<span>${h(r.d)}</span>` : ''}</div>`; }
+/** A beolvasás eredménye. Minden új eredmény saját azonosítót kap, hogy az újrarajzolás ne indítsa újra az animációt;
+ *  a beléptetésnél az eredmény 5 másodperc múlva magától eltűnik, hogy ne takarja a kamerát. */
+let scanSeq = 0, scanHideT = null;
+function scanV() {
+  const r = S.scan; if (!r) return '';
+  if (!r.id) {
+    r.id = ++scanSeq;
+    clearTimeout(scanHideT);
+    if (!r.wait && S.tab === 'belep') scanHideT = setTimeout(() => hideScan(r), 5000);
+  }
+  return `<div class="sr sr-${r.k}" data-sid="${r.id}"><b>${h(r.t)}</b>${r.d ? `<span>${h(r.d)}</span>` : ''}</div>`;
+}
+function hideScan(r) {
+  if (S.scan !== r) return;
+  const el = $(`#scanres .sr[data-sid="${r.id}"]`);
+  const done = () => { if (S.scan === r) { S.scan = null; if (S.tab === 'belep') updCheck(); } };
+  if (!el || (window.matchMedia && window.matchMedia('(prefers-reduced-motion:reduce)').matches)) return done();
+  el.classList.add('gone');
+  setTimeout(done, 250);
+}
 function ckCount(e) { const s = stats(e), pct = s.gs.length ? s.inn / s.gs.length * 100 : 0; return `<span class="sub">Bent van</span><div class="ckcount"><b>${s.inn}</b> <span class="sub">/ ${s.gs.length} vendég</span></div><div class="bigbar"><i style="width:${pct}%"></i></div>`; }
 function ckRows(e) {
   const q = plain(S.cq.trim());
@@ -963,7 +982,10 @@ function fitScan() {
 window.addEventListener('resize', () => fitScan());
 function updCheck() {
   const a = $('#scanres');
-  if (a) {
+  // csak új eredménynél írjuk újra, különben az animáció minden frissítéskor újraindulna
+  const shown = a && a.firstElementChild ? a.firstElementChild.dataset.sid : '';
+  const want = S.scan ? (S.scan.id ? String(S.scan.id) : 'new') : '';
+  if (a && want !== shown) {
     a.innerHTML = scanV();
     // telefonon a kamera alatt a válasz a hajtás alá eshet: hozzuk a képernyőre
     if (S.scan && narrow()) {
@@ -1887,7 +1909,7 @@ document.addEventListener('change', async (x) => {
   const el = x.target;
   if (el.id === 'pickall') { const vis = visibleRegIds(ev()); if (el.checked) vis.forEach((i) => S.pick.add(i)); else vis.forEach((i) => S.pick.delete(i)); render(); return; }
   if (el.id === 'fup') { const fl = [...(el.files || [])]; el.value = ''; return uploadFiles(fl); }
-  if (el.id === 'qrfile') { const f = el.files && el.files[0]; el.value = ''; if (!f) return; S.scan = { k: 'warn', t: 'Beolvasás…' }; updCheck(); const code = await decodeImg(f).catch(() => null); if (code) await onScan(code); else { S.scan = { k: 'bad', t: 'Nem találtam QR-kódot', d: 'Próbáld újra közelebbről és jó fényben.' }; beep(false); if (S.tab === 'ruhatar') updCloak(); else updCheck(); } return; }
+  if (el.id === 'qrfile') { const f = el.files && el.files[0]; el.value = ''; if (!f) return; S.scan = { k: 'warn', t: 'Beolvasás…', wait: true }; updCheck(); const code = await decodeImg(f).catch(() => null); if (code) await onScan(code); else { S.scan = { k: 'bad', t: 'Nem találtam QR-kódot', d: 'Próbáld újra közelebbről és jó fényben.' }; beep(false); if (S.tab === 'ruhatar') updCloak(); else updCheck(); } return; }
   if (el.dataset.sh !== undefined && S.fsh) {
     const k = el.dataset.sh, d = S.fsh;
     if (k === 'custom') d.custom = el.value === 'custom';
