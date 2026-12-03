@@ -21,7 +21,7 @@ Bálok és rendezvények jelentkezői, befizetései, ülésrendje és beléptet�
 - **Szavazás**: kiírod a kérdést, és egy gombbal e-mailben kiküldöd a már bent lévő vendégeknek (vagy mindenkinek). A levélben lévő gombbal szavaznak, az eredmény élőben számolódik, és a kivetítőn is mutatható.
 - **Ruhatár**: a kabát fogasszáma a vendég QR-kódos belépőjéhez kötődik. Leadáskor és kiadáskor is a belépőt kell beolvasni, a rendszer pedig megmondja, melyik fogason van a kabát. A ruhatárosnak külön lapja és jogosultsága van.
 - **Várólista**: ha betelt az esemény vagy egy jegytípus, a jelentkezési oldalon fel lehet iratkozni a várólistára. A szervező egy gombbal veszi fel a várólistáról, ha felszabadul hely, és a vendég megkapja a QR-kódos belépőket.
-- **Közös fájltár** eseményenként: forgatókönyv, beszédek, zenelista. Minden szervező eléri, aki az eseményhez hozzá van rendelve.
+- **Közös fájltár** eseményenként, mappákkal és mappánkénti hozzáféréssel: forgatókönyv, beszédek, zenelista, szerződések. A képek, PDF-ek, videók, hangok és szöveges fájlok letöltés nélkül, előnézetben nyílnak meg.
 - **Szerepkörök**: adminisztrátor, valamint segédek, akiknek eseményenként bepipálhatod, mihez férnek hozzá (jelentkezések, befizetések, ülésrend, beléptetés, e-mail, napló).
 - **Napló**: ki, mikor, mit csinált.
 - **Adatvédelem**: hozzájárulás a jelentkezésnél, és automatikus anonimizálás a bál után.
@@ -116,7 +116,11 @@ A ruhatár hálózatot igényel, offline nem működik (az offline mód csak a b
 
 ## Fájltár
 
-Az esemény *Fájltár* lapjára bármelyik hozzárendelt szervező feltölthet fájlt (fájlonként legfeljebb 25 MB, eseményenként összesen 500 MB). A PDF-ek, képek és szövegfájlok a böngészőben nyílnak meg, minden más letöltődik. Törölni a feltöltő és az adminisztrátor tud. A fájlok az adatbázisban vannak, így a `pg_dump` mentés ezeket is tartalmazza. Az esemény anonimizálása a fájlokat nem törli, az esemény törlése igen.
+Az esemény *Fájltár* lapja úgy működik, mint egy Google Drive: mappák és almappák, rács- vagy listanézet, feltöltés gombbal vagy a fájlok behúzásával (fájlonként legfeljebb 25 MB, eseményenként összesen 500 MB). Fájlt és mappát a ⋯ menüből vagy húzással lehet áthelyezni egy mappára vagy a fenti útvonalra.
+
+**Előnézet.** A fájlra kattintva a Nyitány ablakában nyílik meg, letöltés nélkül: kép (PNG, JPG, GIF, WebP, SVG), PDF, videó (MP4, WebM), hang (MP3, M4A, WAV, OGG) és szöveg (TXT, CSV, JSON, MD…). A mappa fájljai között a ← → billentyűkkel lehet lapozni. Más típusnál (pl. Word, Excel) a letöltés gomb jelenik meg.
+
+**Hozzáférés.** A fájltár gyökerében mindenki szerkesztő, aki az eseményhez hozzá van rendelve. Egy mappa alapból a szülőjét követi; a ⋯ menü *Hozzáférés* pontjában egyedi beállítás adható: mindenkinek az eseményen (nincs hozzáférés / megtekintő / szerkesztő), és ettől személyenként el lehet térni. A beállítás az almappákra is érvényes, de almappában legfeljebb annyi jog adható, amennyi a szülőben van. Az adminisztrátor és a mappa létrehozója mindig szerkesztő, és csak ők állíthatják a hozzáférést, illetve törölhetik a mappát (a teljes tartalmával). A *megtekintő* megnyithatja és letöltheti a fájlokat; a *szerkesztő* ezen felül feltölthet, mappát hozhat létre, átnevezhet és áthelyezhet. Fájlt a feltöltője, a mappa létrehozója és az adminisztrátor törölhet. Akinek nincs hozzáférése, az a mappát nem is látja. A fájlok az adatbázisban vannak, így a `pg_dump` mentés ezeket is tartalmazza. Az esemény anonimizálása a fájlokat nem törli, az esemény törlése igen.
 
 ## Szerepkörök és hozzáférés
 
@@ -137,7 +141,7 @@ A **segéd** csak azokon az eseményeken dolgozik, amelyekhez hozzárendelted, �
 | E-mail | bál előtti levél kiküldése, elküldött levelek |
 | Napló | ki, mikor, mit csinált |
 
-A **Fájltár** lapot mindenki látja, aki az eseményhez hozzá van rendelve.
+A **Fájltár** lapot mindenki látja, aki az eseményhez hozzá van rendelve; azt, hogy benne melyik mappához fér hozzá, a mappák hozzáférése dönti el (lásd: Fájltár).
 
 Segédet a *Felhasználók* oldalon veszel fel. Az esemény *Beállítások* lapján rendeled hozzá, és ott pipálod be, mihez férhet hozzá. A *Mindenhez*, a *Csak beléptetés* és a *Csak ruhatár* gomb egy kattintással beállítja a leggyakoribb eseteket. Amihez a segédnek nincs hozzáférése, azt a lapot nem is látja. A szerver sem engedi a műveletet, és az oda tartozó adatokat (például a vendégek e-mail címét) sem küldi le neki. A *Beállítások* lap mindig csak az adminisztrátoré.
 

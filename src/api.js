@@ -43,7 +43,7 @@ async function need(user, eventId, kind) {
   return acc;
 }
 async function eventOf(table, rowId) {
-  const allowed = { ticket_types: 1, seat_tables: 1, registrations: 1, guests: 1, polls: 1, event_files: 1, waitlist: 1 };
+  const allowed = { ticket_types: 1, seat_tables: 1, registrations: 1, guests: 1, polls: 1, event_files: 1, file_folders: 1, waitlist: 1 };
   if (!allowed[table]) throw new Error('bad table');
   const r = await db.one(`SELECT event_id FROM ${table} WHERE id=$1`, [rowId]);
   if (!r) throw notFound('elem');
@@ -277,7 +277,7 @@ async function bundle(eid, acc) {
     db.q('SELECT p.* FROM payments p JOIN registrations r ON r.id=p.registration_id WHERE r.event_id=$1 ORDER BY p.created_at', [eid]),
     db.q('SELECT user_name, text, created_at FROM audit_log WHERE event_id=$1 ORDER BY created_at DESC, id DESC LIMIT 500', [eid]),
     db.q('SELECT * FROM emails_sent WHERE event_id=$1 ORDER BY created_at DESC, id DESC LIMIT 300', [eid]),
-    db.q('SELECT id, name, mime, size, uploaded_by, uploader_id, created_at FROM event_files WHERE event_id=$1 ORDER BY created_at DESC, id DESC', [eid]),
+    filesBundle(eid, acc),
     can('szavazas') ? pollList(eid) : [],
     can('jel') ? db.q('SELECT * FROM waitlist WHERE event_id=$1 ORDER BY created_at, id', [eid]) : [],
   ]);
@@ -288,7 +288,7 @@ async function bundle(eid, acc) {
     support: { on: e.support_on, name: e.support_name, price: Number(e.support_price) },
     room: { items: e.room_items || null, ver: Number(e.room_ver) },
     screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme } : null,
-    files: files.map((f) => ({ id: String(f.id), name: f.name, mime: f.mime, size: Number(f.size), by: f.uploaded_by, mine: acc.lvl === 'admin' || f.uploader_id === acc.uid, t: ms(f.created_at) })),
+    files: files.files, folders: files.folders, fused: files.used, fpeople: files.people,
     polls,
     open: e.is_open, waitOn: e.waitlist_on, anon: e.anonymized, off: e.features_off || [],
     // várólista: a jelentkezések kezelője látja (a vendégek adataival együtt)
@@ -1164,54 +1164,241 @@ R('POST', '/api/vote/:token', 'public', async (ctx) => {
 });
 
 // ---------------------------------------------------------------- fájltár
-// Közös fájlok az eseményhez: minden hozzárendelt szervező látja és tölthet fel.
-// Törölni a feltöltő és az adminisztrátor tud.
+// Közös fájlok az eseményhez, mappákban (mint egy Google Drive). A gyökérben mindenki dolgozhat, aki
+// az eseményhez hozzá van rendelve. Mappánként egyedi hozzáférés állítható be: mindenkinek az eseményen
+// (nincs / megtekintő / szerkesztő), és ezt személyenként felül lehet írni. Egyedi beállítás nélkül a mappa
+// a szülőjét örökli. Almappában legfeljebb annyi jog lehet, amennyi a szülőben: aki a szülőt nem látja,
+// a benne lévőket sem. Az adminisztrátor és a mappa létrehozója mindig szerkesztő (ha a szülőhöz hozzáfér).
+// Megtekintő: lát, megnyit, letölt. Szerkesztő: ezen felül feltölt, mappát hoz létre, átnevez, áthelyez, töröl.
 const FILE_MAX = 25 * 1024 * 1024;
 const EVENT_FILES_MAX = 500 * 1024 * 1024;
 // a böngészőben megnyitható (nem letöltendő) típusok; minden más letöltésként megy ki,
 // hogy feltöltött HTML vagy SVG ne futhasson a Nyitány címén
-const INLINE = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain', 'audio/mpeg', 'audio/mp4', 'video/mp4']);
+const INLINE = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'video/mp4', 'video/webm']);
+// ha a böngésző nem küld típust, a kiterjesztésből találjuk ki (az előnézethez kell)
+const EXT_MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', txt: 'text/plain', csv: 'text/csv', md: 'text/markdown', json: 'application/json', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+const RANK = { none: 0, view: 1, edit: 2 };
+const ROLE_HU = { none: 'nincs hozzáférés', view: 'megtekintő', edit: 'szerkesztő' };
 const cleanName = (v) => String(v || '').replace(/[\u0000-\u001f\u007f/\\]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+const minRole = (a, b) => (RANK[a] <= RANK[b] ? a : b);
+
+/** Az esemény mappái, és hogy a felhasználó milyen szerepben fér hozzájuk (null: gyökér). */
+async function fileAccess(eid, acc) {
+  const rows = await db.q('SELECT * FROM file_folders WHERE event_id=$1 ORDER BY id', [eid]);
+  const by = new Map(rows.map((r) => [r.id, r]));
+  const memo = new Map();
+  const role = (fid) => {
+    if (fid == null) return 'edit';
+    if (memo.has(fid)) return memo.get(fid);
+    const f = by.get(fid);
+    if (!f) return 'none';
+    memo.set(fid, 'none'); // körkörös hivatkozás ellen
+    const parent = role(f.parent_id);
+    let r;
+    if (parent === 'none') r = 'none';
+    else if (acc.lvl === 'admin' || f.owner_id === acc.uid) r = 'edit';
+    else if (!f.share_custom) r = parent;
+    else r = minRole((f.share_users || {})[acc.uid] || f.share_all, parent);
+    memo.set(fid, r);
+    return r;
+  };
+  const canShare = (f) => acc.lvl === 'admin' || (f.owner_id === acc.uid && role(f.id) === 'edit');
+  return { rows, by, role, canShare };
+}
+/** A mappa, a felhasználó legalább `min` szerepével; különben 403/404. */
+async function folderFor(user, fid, min) {
+  const eid = await eventOf('file_folders', fid);
+  const acc = await need(user, eid, 'any');
+  const fa = await fileAccess(eid, acc);
+  const r = fa.role(fid);
+  if (r === 'none') throw notFound('mappa');
+  if (RANK[r] < RANK[min]) throw new HttpError(403, 'Ehhez a mappához csak megtekintő jogod van.');
+  return { eid, acc, fa, f: fa.by.get(fid) };
+}
+/** Célmappa (feltöltés, áthelyezés, új mappa): null a gyökér. Szerkesztői jog kell hozzá. */
+function targetDir(fa, raw) {
+  if (raw === null || raw === undefined || raw === '' || raw === 'root') return null;
+  const t = id(raw, 'mappa');
+  if (!fa.by.has(t) || fa.role(t) === 'none') throw notFound('mappa');
+  if (fa.role(t) !== 'edit') throw new HttpError(403, 'Ebbe a mappába csak megtekintő jogod van.');
+  return t;
+}
+/** Fájlt törölhet: a feltöltője, az adminisztrátor, és annak a mappának a létrehozója, amelyben van. */
+const canDelFile = (acc, fa, f) => acc.lvl === 'admin' || f.uploader_id === acc.uid || (f.folder_id != null && fa.by.get(f.folder_id)?.owner_id === acc.uid && fa.role(f.folder_id) === 'edit');
+async function fileFor(user, fileId, min) {
+  const eid = await eventOf('event_files', fileId);
+  const acc = await need(user, eid, 'any');
+  const fa = await fileAccess(eid, acc);
+  const f = await db.one('SELECT id, name, mime, size, folder_id, uploader_id FROM event_files WHERE id=$1', [fileId]);
+  const r = fa.role(f.folder_id);
+  if (r === 'none') throw notFound('fájl');
+  if (RANK[r] < RANK[min]) throw new HttpError(403, 'Ebben a mappában csak megtekintő jogod van.');
+  return { eid, acc, fa, f, role: r };
+}
+/** Mappa elérési útja a naplóhoz: „Zene / Nyitótánc”. */
+const dirPath = (fa, fid) => { const p = []; for (let x = fid, n = 0; x != null && n < 50; x = fa.by.get(x)?.parent_id, n++) p.unshift(fa.by.get(x)?.name || '?'); return p.join(' / '); };
+
+/** A fájltár a bundle-be: csak az látszik, amihez a felhasználónak van hozzáférése. */
+async function filesBundle(eid, acc) {
+  const [fa, files, used, people] = await Promise.all([
+    fileAccess(eid, acc),
+    db.q('SELECT id, name, mime, size, folder_id, uploaded_by, uploader_id, created_at FROM event_files WHERE event_id=$1 ORDER BY lower(name), id', [eid]),
+    db.one('SELECT COALESCE(SUM(size),0)::bigint AS s FROM event_files WHERE event_id=$1', [eid]),
+    db.q('SELECT u.id, u.name FROM event_staff s JOIN users u ON u.id=s.user_id WHERE s.event_id=$1 AND u.role <> $2 ORDER BY lower(u.name)', [eid, 'admin']),
+  ]);
+  const folders = fa.rows.filter((f) => fa.role(f.id) !== 'none').map((f) => {
+    const sh = fa.canShare(f);
+    return {
+      id: String(f.id), p: f.parent_id == null ? null : String(f.parent_id), name: f.name, by: f.owner_name, t: ms(f.created_at), role: fa.role(f.id), share: sh,
+      // ki és hogyan fér hozzá: a megosztás beállítója látja részletesen, más csak azt, hogy korlátozott-e
+      acl: { custom: f.share_custom, all: f.share_all, users: sh ? f.share_users || {} : {} },
+    };
+  });
+  return {
+    folders,
+    files: files.filter((f) => fa.role(f.folder_id) !== 'none').map((f) => {
+      const r = fa.role(f.folder_id);
+      return { id: String(f.id), name: f.name, mime: f.mime, size: Number(f.size), dir: f.folder_id == null ? null : String(f.folder_id), by: f.uploaded_by, t: ms(f.created_at), edit: r === 'edit', del: canDelFile(acc, fa, f) };
+    }),
+    used: Number(used.s), people: people.map((u) => ({ id: String(u.id), name: u.name })),
+  };
+}
+
+// --- mappák
+R('POST', '/api/events/:eid/folders', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  const acc = await need(ctx.user, eid, 'any');
+  const fa = await fileAccess(eid, acc);
+  const parent = targetDir(fa, ctx.body.parent);
+  const name = cleanName(ctx.body.name);
+  if (!name) throw bad('Add meg a mappa nevét.');
+  if (fa.rows.length >= 2000) throw bad('Túl sok mappa.');
+  const f = await db.one('INSERT INTO file_folders (event_id, parent_id, name, owner_id, owner_name) VALUES ($1,$2,$3,$4,$5) RETURNING id', [eid, parent, name, ctx.user.id, ctx.user.name]);
+  await log(db, eid, ctx.user.name, `Mappa létrehozva: ${parent == null ? '' : dirPath(fa, parent) + ' / '}${name}`);
+  return { id: String(f.id) };
+});
+R('PATCH', '/api/folders/:fid', 'user', async (ctx) => {
+  const fid = id(ctx.params.fid);
+  const b = ctx.body;
+  const { eid, fa, f } = await folderFor(ctx.user, fid, b.share !== undefined && b.name === undefined && b.parent === undefined ? 'view' : 'edit');
+  const o = {}, what = [];
+  if (b.name !== undefined) {
+    o.name = cleanName(b.name);
+    if (!o.name) throw bad('Add meg a mappa nevét.');
+    if (o.name !== f.name) what.push(`Mappa átnevezve: ${f.name} → ${o.name}`);
+  }
+  if (b.parent !== undefined) {
+    const to = targetDir(fa, b.parent);
+    // saját magába vagy egy almappájába nem tehető
+    for (let x = to, n = 0; x != null && n < 100; x = fa.by.get(x)?.parent_id, n++) if (x === fid) throw bad('Egy mappa nem tehető saját magába vagy egy almappájába.');
+    if (to !== f.parent_id) { o.parent_id = to; what.push(`Mappa áthelyezve: ${f.name} → ${to == null ? 'Fájltár' : dirPath(fa, to)}`); }
+  }
+  if (b.share !== undefined) {
+    if (!fa.canShare(f)) throw new HttpError(403, 'A hozzáférést a mappa létrehozója vagy az adminisztrátor állíthatja be.');
+    const s = b.share || {};
+    const all = s.all === undefined ? f.share_all : String(s.all);
+    if (!RANK.hasOwnProperty(all)) throw bad('Hibás hozzáférési szint.');
+    const staff = new Set((await db.q('SELECT user_id FROM event_staff WHERE event_id=$1', [eid])).map((r) => String(r.user_id)));
+    const users = {};
+    for (const [k, v] of Object.entries(s.users || {})) {
+      if (!staff.has(String(k))) throw bad('Csak az eseményhez rendelt segédnek adható hozzáférés.');
+      if (!RANK.hasOwnProperty(v)) throw bad('Hibás hozzáférési szint.');
+      users[String(k)] = v;
+    }
+    o.share_custom = !!s.custom; o.share_all = all; o.share_users = JSON.stringify(users);
+    const names = Object.keys(users).length ? (await db.q('SELECT id, name FROM users WHERE id = ANY($1::int[])', [Object.keys(users).map(Number)])) : [];
+    what.push(`Hozzáférés módosítva: ${dirPath(fa, fid)} – ${!o.share_custom ? 'a szülőmappát követi' : `mindenki: ${ROLE_HU[all]}${names.length ? '; ' + names.map((u) => `${u.name}: ${ROLE_HU[users[String(u.id)]]}`).join(', ') : ''}`}`);
+  }
+  const keys = Object.keys(o);
+  if (!keys.length) return { ok: true };
+  await db.run(`UPDATE file_folders SET ${keys.map((k, i) => `${k}=$${i + 2}${k === 'share_users' ? '::jsonb' : ''}`).join(', ')} WHERE id=$1`, [fid, ...keys.map((k) => o[k])]);
+  for (const w of what) await log(db, eid, ctx.user.name, w);
+  return { ok: true };
+});
+R('DELETE', '/api/folders/:fid', 'user', async (ctx) => {
+  const fid = id(ctx.params.fid);
+  const { eid, fa, f } = await folderFor(ctx.user, fid, 'edit');
+  // a teljes tartalom törlődik, abból is, amit a törlő esetleg nem lát: ezért csak a létrehozó vagy az admin
+  if (!fa.canShare(f)) throw new HttpError(403, 'Mappát a létrehozója vagy az adminisztrátor törölhet.');
+  if (ctx.body.confirm !== true) throw bad('A törlést meg kell erősíteni.');
+  const path = dirPath(fa, fid);
+  const n = await db.one(`WITH RECURSIVE t AS (SELECT id FROM file_folders WHERE id=$1 UNION ALL SELECT c.id FROM file_folders c JOIN t ON c.parent_id=t.id)
+    SELECT (SELECT COUNT(*) FROM event_files WHERE folder_id IN (SELECT id FROM t))::int AS files`, [fid]);
+  await db.run('DELETE FROM file_folders WHERE id=$1', [fid]);
+  await log(db, eid, ctx.user.name, `Mappa törölve: ${path}${n.files ? ` (${n.files} fájllal)` : ''}`);
+  return { ok: true, files: n.files };
+});
+
+// --- fájlok
 R('POST', '/api/events/:eid/files', 'user', async (ctx) => {
   const eid = id(ctx.params.eid);
-  await need(ctx.user, eid, 'any');
+  const acc = await need(ctx.user, eid, 'any');
+  const fa = await fileAccess(eid, acc);
+  const dir = targetDir(fa, ctx.query.get('folder'));
   const name = cleanName(ctx.query.get('name'));
   if (!name) throw bad('Hiányzik a fájl neve.');
   const buf = ctx.raw;
   if (!buf || !buf.length) throw bad('Üres fájl.');
-  const mime = /^[\w.+-]+\/[\w.+-]+$/.test(String(ctx.req.headers['content-type'] || '')) ? String(ctx.req.headers['content-type']).toLowerCase() : 'application/octet-stream';
+  let mime = /^[\w.+-]+\/[\w.+-]+$/.test(String(ctx.req.headers['content-type'] || '')) ? String(ctx.req.headers['content-type']).toLowerCase() : 'application/octet-stream';
+  if (mime === 'application/octet-stream') mime = EXT_MIME[(name.match(/\.([a-z0-9]{1,8})$/i) || [])[1]?.toLowerCase()] || mime;
   const used = Number((await db.one('SELECT COALESCE(SUM(size),0)::bigint AS s FROM event_files WHERE event_id=$1', [eid])).s);
   if (used + buf.length > EVENT_FILES_MAX) throw bad('Betelt az esemény fájltára (500 MB). Törölj régi fájlokat.');
-  const f = await db.one('INSERT INTO event_files (event_id, name, mime, size, data, uploaded_by, uploader_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
-    [eid, name, mime, buf.length, buf, ctx.user.name, ctx.user.id]);
-  await log(db, eid, ctx.user.name, `Fájl feltöltve: ${name}`);
+  const f = await db.one('INSERT INTO event_files (event_id, folder_id, name, mime, size, data, uploaded_by, uploader_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+    [eid, dir, name, mime, buf.length, buf, ctx.user.name, ctx.user.id]);
+  await log(db, eid, ctx.user.name, `Fájl feltöltve: ${dir == null ? '' : dirPath(fa, dir) + ' / '}${name}`);
   return { id: String(f.id) };
 }, { raw: FILE_MAX });
 R('GET', '/api/files/:fid', 'user', async (ctx) => {
-  const fid = id(ctx.params.fid);
-  const eid = await eventOf('event_files', fid);
-  await need(ctx.user, eid, 'any');
-  const f = await db.one('SELECT name, mime, size, data FROM event_files WHERE id=$1', [fid]);
+  const { f } = await fileFor(ctx.user, id(ctx.params.fid), 'view');
   const inline = ctx.query.get('inline') === '1' && INLINE.has(f.mime);
   const enc = encodeURIComponent(f.name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
   const ascii = f.name.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/["\\]/g, '') || 'fajl';
-  ctx.res.writeHead(200, {
+  const size = Number(f.size);
+  // a videó és a hang tekeréséhez a böngésző darabokat kér (Range)
+  const m = inline && /^bytes=(\d*)-(\d*)$/.exec(String(ctx.req.headers.range || ''));
+  let start = 0, end = size - 1;
+  if (m && (m[1] || m[2])) {
+    if (m[1]) { start = Number(m[1]); if (m[2]) end = Math.min(Number(m[2]), size - 1); } else start = Math.max(0, size - Number(m[2]));
+    if (start > end || start >= size) { ctx.res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return ctx.res.end(); }
+  }
+  const part = !!(m && (m[1] || m[2]));
+  const d = await db.one('SELECT substring(data from $2 for $3) AS data FROM event_files WHERE id=$1', [f.id, start + 1, end - start + 1]);
+  ctx.res.writeHead(part ? 206 : 200, {
     'Content-Type': inline ? f.mime : 'application/octet-stream',
-    'Content-Length': f.data.length,
+    'Content-Length': d.data.length,
     'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${enc}`,
     'Cache-Control': 'private, no-store',
-    'Content-Security-Policy': "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+    ...(inline ? { 'Accept-Ranges': 'bytes' } : {}),
+    ...(part ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+    // az előnézet a Nyitány saját ablakában (iframe) jelenik meg; a PDF-nézőt a sandbox letiltaná
+    ...(inline ? { 'X-Frame-Options': 'SAMEORIGIN' } : {}),
+    'Content-Security-Policy': `default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'${f.mime === 'application/pdf' && inline ? '' : '; sandbox'}`,
   });
-  ctx.res.end(f.data);
+  ctx.res.end(d.data);
+});
+R('PATCH', '/api/files/:fid', 'user', async (ctx) => {
+  const { eid, fa, f } = await fileFor(ctx.user, id(ctx.params.fid), 'edit');
+  const b = ctx.body, o = {}, what = [];
+  if (b.name !== undefined) {
+    o.name = cleanName(b.name);
+    if (!o.name) throw bad('Add meg a fájl nevét.');
+    if (o.name !== f.name) what.push(`Fájl átnevezve: ${f.name} → ${o.name}`);
+  }
+  if (b.folder !== undefined) {
+    const to = targetDir(fa, b.folder);
+    if (to !== f.folder_id) { o.folder_id = to; what.push(`Fájl áthelyezve: ${f.name} → ${to == null ? 'Fájltár' : dirPath(fa, to)}`); }
+  }
+  const keys = Object.keys(o);
+  if (!keys.length) return { ok: true };
+  await db.run(`UPDATE event_files SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(', ')} WHERE id=$1`, [f.id, ...keys.map((k) => o[k])]);
+  for (const w of what) await log(db, eid, ctx.user.name, w);
+  return { ok: true };
 });
 R('DELETE', '/api/files/:fid', 'user', async (ctx) => {
-  const fid = id(ctx.params.fid);
-  const eid = await eventOf('event_files', fid);
-  const acc = await need(ctx.user, eid, 'any');
-  const f = await db.one('SELECT name, uploader_id FROM event_files WHERE id=$1', [fid]);
-  if (acc.lvl !== 'admin' && f.uploader_id !== ctx.user.id) throw new HttpError(403, 'Csak a saját feltöltésedet törölheted (vagy az adminisztrátor).');
-  await db.run('DELETE FROM event_files WHERE id=$1', [fid]);
-  await log(db, eid, ctx.user.name, `Fájl törölve: ${f.name}`);
+  const { eid, acc, fa, f } = await fileFor(ctx.user, id(ctx.params.fid), 'view');
+  if (!canDelFile(acc, fa, f)) throw new HttpError(403, 'Csak a saját feltöltésedet törölheted (vagy a mappa létrehozója, illetve az adminisztrátor).');
+  await db.run('DELETE FROM event_files WHERE id=$1', [f.id]);
+  await log(db, eid, ctx.user.name, `Fájl törölve: ${f.folder_id == null ? '' : dirPath(fa, f.folder_id) + ' / '}${f.name}`);
   return { ok: true };
 });
 

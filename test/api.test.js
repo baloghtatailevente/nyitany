@@ -17,10 +17,10 @@ const BASE = `http://localhost:${process.env.PORT}`;
 function client() {
   let cookie = '';
   // raw: nyers törzs (fájlfeltöltés) a megadott típussal; bin: a válasz bájtjai és fejlécei (letöltés)
-  return async (method, path, body, { header = true, raw, type, bin } = {}) => {
+  return async (method, path, body, { header = true, raw, type, bin, hdr } = {}) => {
     const res = await fetch(BASE + path, {
       method,
-      headers: { 'Content-Type': raw !== undefined ? type : 'application/json', ...(header ? { 'X-Nyitany': '1' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+      headers: { 'Content-Type': raw !== undefined ? type : 'application/json', ...(header ? { 'X-Nyitany': '1' } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(hdr || {}) },
       body: raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body),
     });
     const sc = res.headers.get('set-cookie');
@@ -433,9 +433,9 @@ async function step(name, fn) {
     assert.equal((await szerk('POST', `/api/events/${E}/files?name=nagy.bin`, undefined, { raw: Buffer.alloc(26 * 1024 * 1024), type: 'application/octet-stream' })).status, 413);
     let fs = (await szerk('GET', `/api/events/${E}`)).data.files;
     assert.equal(fs.length, 2);
-    const p1 = fs.find((f) => f.id === fPdf); assert.equal(p1.name, 'Forgatókönyv 2026.pdf'); assert.equal(p1.by, 'Kiss Réka'); assert.equal(p1.mine, false);
+    const p1 = fs.find((f) => f.id === fPdf); assert.equal(p1.name, 'Forgatókönyv 2026.pdf'); assert.equal(p1.by, 'Kiss Réka'); assert.equal(p1.del, false); assert.equal(p1.edit, true); assert.equal(p1.dir, null);
     assert.equal(fs.find((f) => f.id === fHtml).name, '.. .. rossz<script>.html', 'útvonal-elválasztó nélkül');
-    assert.equal((await belep('GET', `/api/events/${E}`)).data.files.find((f) => f.id === fPdf).mine, true);
+    assert.equal((await belep('GET', `/api/events/${E}`)).data.files.find((f) => f.id === fPdf).del, true);
     let d = await szerk('GET', `/api/files/${fPdf}`, undefined, { bin: true });
     assert.equal(d.status, 200); assert.ok(d.buf.equals(pdf));
     assert.match(d.headers.get('content-disposition'), /^attachment; .*filename\*=UTF-8''Forgat%C3%B3k%C3%B6nyv%202026\.pdf$/);
@@ -450,6 +450,77 @@ async function step(name, fn) {
     assert.equal((await admin('DELETE', `/api/files/${fHtml}`)).status, 200, 'az admin bármit törölhet');
     assert.equal((await szerk('GET', `/api/events/${E}`)).data.files.length, 0);
     assert.ok((await admin('GET', `/api/events/${E}`)).data.log.some((l) => l.x === 'Fájl feltöltve: Forgatókönyv 2026.pdf'));
+  });
+
+  await step('fájltár mappák: létrehozás, hozzáférés, áthelyezés, előnézet, törlés', async () => {
+    const up = (who, name, body, type, folder) => who('POST', `/api/events/${E}/files?name=${encodeURIComponent(name)}${folder ? '&folder=' + folder : ''}`, undefined, { raw: Buffer.from(body), type });
+    const B = async (who) => (await who('GET', `/api/events/${E}`)).data;
+    // mappa és almappa; a szerk hozza létre, ő a tulajdonos
+    let r = await szerk('POST', `/api/events/${E}/folders`, { name: ' Szerződések ' }); assert.equal(r.status, 200); const D = r.data.id;
+    assert.equal((await szerk('POST', `/api/events/${E}/folders`, { name: '' })).status, 400);
+    r = await szerk('POST', `/api/events/${E}/folders`, { name: 'Zenekar', parent: D }); assert.equal(r.status, 200); const D2 = r.data.id;
+    let b = await B(szerk); let d = b.folders.find((f) => f.id === D);
+    assert.equal(d.name, 'Szerződések'); assert.equal(d.role, 'edit'); assert.equal(d.share, true); assert.equal(b.folders.find((f) => f.id === D2).p, D);
+    assert.deepEqual(b.fpeople.map((u) => u.id).sort(), [String(uSz), String(uBe)].sort(), 'a megosztáshoz az esemény segédei');
+    // fájl a mappába; a típus a kiterjesztésből, ha a böngésző nem küldte
+    r = await up(szerk, 'ajanlat.pdf', '%PDF-1.4 ajánlat', 'application/octet-stream', D2); assert.equal(r.status, 200); const F = r.data.id;
+    b = await B(belep); assert.equal(b.files.find((f) => f.id === F).mime, 'application/pdf'); assert.equal(b.files.find((f) => f.id === F).dir, D2);
+    // alapból a szülőt követi: a beléptető is látja és szerkesztheti
+    assert.equal(b.folders.find((f) => f.id === D2).role, 'edit'); assert.equal(b.folders.find((f) => f.id === D).share, false, 'nem ő hozta létre');
+    assert.equal((await belep('PATCH', `/api/folders/${D}`, { share: { custom: true, all: 'none' } })).status, 403, 'megosztást csak a tulajdonos vagy az admin állít');
+    // egyedi: mindenki csak megtekintő, a beléptetőnek semmi
+    assert.equal((await szerk('PATCH', `/api/folders/${D}`, { share: { custom: true, all: 'view', users: { [uBe]: 'none' } } })).status, 200);
+    assert.equal((await szerk('PATCH', `/api/folders/${D}`, { share: { custom: true, all: 'mindent' } })).status, 400);
+    assert.equal((await szerk('PATCH', `/api/folders/${D}`, { share: { custom: true, all: 'view', users: { 999999: 'edit' } } })).status, 400, 'csak az esemény segédje');
+    b = await B(belep);
+    assert.ok(!b.folders.some((f) => f.id === D || f.id === D2), 'a tiltott mappa és almappája nem látszik');
+    assert.ok(!b.files.some((f) => f.id === F), 'a benne lévő fájl sem');
+    assert.equal((await belep('GET', `/api/files/${F}`)).status, 404);
+    assert.equal((await up(belep, 'x.txt', 'x', 'text/plain', D)).status, 404);
+    // a beléptető megtekintő lesz: lát és letölt, de nem tölt fel, nem nevez át
+    assert.equal((await szerk('PATCH', `/api/folders/${D}`, { share: { custom: true, all: 'view', users: {} } })).status, 200);
+    b = await B(belep); assert.equal(b.folders.find((f) => f.id === D2).role, 'view', 'az almappa örököl');
+    assert.equal(b.files.find((f) => f.id === F).edit, false);
+    assert.equal((await belep('GET', `/api/files/${F}`, undefined, { bin: true })).status, 200);
+    assert.equal((await up(belep, 'x.txt', 'x', 'text/plain', D2)).status, 403);
+    assert.equal((await belep('PATCH', `/api/files/${F}`, { name: 'más.pdf' })).status, 403);
+    assert.equal((await belep('DELETE', `/api/files/${F}`)).status, 403);
+    assert.equal((await belep('POST', `/api/events/${E}/folders`, { name: 'Belső', parent: D })).status, 403);
+    // almappában nem adható több jog, mint a szülőben
+    assert.equal((await szerk('PATCH', `/api/folders/${D2}`, { share: { custom: true, all: 'edit', users: {} } })).status, 200);
+    assert.equal((await B(belep)).folders.find((f) => f.id === D2).role, 'view');
+    // az admin és a tulajdonos mindig szerkesztő
+    assert.equal((await B(admin)).folders.find((f) => f.id === D).role, 'edit');
+    // előnézet: PDF a saját ablakban (iframe), sandbox nélkül; más fájl sandboxban
+    let dl = await szerk('GET', `/api/files/${F}?inline=1`, undefined, { bin: true });
+    assert.equal(dl.headers.get('content-type'), 'application/pdf'); assert.equal(dl.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.match(dl.headers.get('content-security-policy'), /frame-ancestors 'self'/); assert.doesNotMatch(dl.headers.get('content-security-policy'), /sandbox/);
+    r = await up(szerk, 'nyitotanc.mp4', '0123456789', 'video/mp4', D); const V = r.data.id;
+    dl = await szerk('GET', `/api/files/${V}?inline=1`, undefined, { bin: true });
+    assert.match(dl.headers.get('content-security-policy'), /sandbox/); assert.equal(dl.headers.get('accept-ranges'), 'bytes');
+    // videó tekerése: darabos letöltés
+    dl = await szerk('GET', `/api/files/${V}?inline=1`, undefined, { bin: true, hdr: { Range: 'bytes=2-5' } });
+    assert.equal(dl.status, 206); assert.equal(dl.buf.toString(), '2345'); assert.equal(dl.headers.get('content-range'), 'bytes 2-5/10');
+    dl = await szerk('GET', `/api/files/${V}?inline=1`, undefined, { bin: true, hdr: { Range: 'bytes=-3' } });
+    assert.equal(dl.buf.toString(), '789');
+    assert.equal((await szerk('GET', `/api/files/${V}?inline=1`, undefined, { bin: true, hdr: { Range: 'bytes=50-' } })).status, 416);
+    dl = await szerk('GET', `/api/files/${F}`, undefined, { bin: true });
+    assert.match(dl.headers.get('content-disposition'), /^attachment/); assert.equal(dl.headers.get('x-frame-options'), 'DENY', 'letöltés nem ágyazható be');
+    // áthelyezés és átnevezés; saját almappájába nem tehető
+    assert.equal((await szerk('PATCH', `/api/folders/${D}`, { parent: D2 })).status, 400);
+    assert.equal((await szerk('PATCH', `/api/folders/${D}`, { parent: D })).status, 400);
+    assert.equal((await szerk('PATCH', `/api/files/${F}`, { folder: null, name: 'Ajánlat 2026.pdf' })).status, 200);
+    b = await B(belep); let f = b.files.find((x) => x.id === F); assert.equal(f.dir, null); assert.equal(f.name, 'Ajánlat 2026.pdf'); assert.equal(f.edit, true, 'a gyökérben mindenki szerkesztő');
+    assert.equal((await szerk('PATCH', `/api/files/${F}`, { folder: D2 })).status, 200);
+    assert.equal((await szerk('PATCH', `/api/folders/${D2}`, { name: 'Zenekar 2026' })).status, 200);
+    // törlés: a mappát csak a tulajdonos vagy az admin; a teljes tartalommal
+    assert.equal((await belep('DELETE', `/api/folders/${D}`, { confirm: true })).status, 403);
+    assert.equal((await szerk('DELETE', `/api/folders/${D}`, {})).status, 400, 'meg kell erősíteni');
+    r = await szerk('DELETE', `/api/folders/${D}`, { confirm: true }); assert.equal(r.status, 200); assert.equal(r.data.files, 2);
+    b = await B(admin); assert.ok(!b.folders.length); assert.ok(!b.files.some((x) => x.id === F || x.id === V));
+    assert.ok(b.log.some((l) => l.x === 'Mappa törölve: Szerződések (2 fájllal)'));
+    assert.ok(b.log.some((l) => l.x === 'Fájl áthelyezve: ajanlat.pdf → Fájltár'));
+    assert.ok(b.log.some((l) => /^Hozzáférés módosítva: Szerződések – mindenki: megtekintő; .+: nincs hozzáférés$/.test(l.x)), 'napló: ki milyen jogot kapott');
   });
 
   await step('ruhatár: fogasszám a belépőhöz, foglalt szám, kiadás, visszavonás', async () => {

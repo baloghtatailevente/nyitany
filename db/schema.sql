@@ -252,3 +252,22 @@ CREATE INDEX IF NOT EXISTS waitlist_event_idx ON waitlist (event_id, created_at)
 
 -- Eseményenként kikapcsolható funkciók (ruhatar, kivetito, szavazas, fajl): a kikapcsoltak nem jelennek meg a menüben.
 ALTER TABLE events ADD COLUMN IF NOT EXISTS features_off text[] NOT NULL DEFAULT '{}';
+
+-- Fájltár mappái (mint egy Google Drive). parent_id NULL: a fájltár gyökerében van. Hozzáférés: ha share_custom
+-- igaz, share_all a mindenkire (az eseményhez rendeltekre) vonatkozó szint (none/view/edit), share_users
+-- személyenként felülírja ({"felhasználó-id": szint}); különben a szülőmappát követi. Lásd src/api.js fileAccess.
+CREATE TABLE IF NOT EXISTS file_folders (
+  id           serial PRIMARY KEY,
+  event_id     integer NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  parent_id    integer REFERENCES file_folders(id) ON DELETE CASCADE,
+  name         text NOT NULL,
+  owner_id     integer REFERENCES users(id) ON DELETE SET NULL,
+  owner_name   text NOT NULL,
+  share_custom boolean NOT NULL DEFAULT false,
+  share_all    text NOT NULL DEFAULT 'edit' CHECK (share_all IN ('none','view','edit')),
+  share_users  jsonb NOT NULL DEFAULT '{}',
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS file_folders_event_idx ON file_folders (event_id, parent_id);
+ALTER TABLE event_files ADD COLUMN IF NOT EXISTS folder_id integer REFERENCES file_folders(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS event_files_folder_idx ON event_files (folder_id);

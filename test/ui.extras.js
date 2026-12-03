@@ -177,15 +177,19 @@ async function call(m, p, b) {
   // --- fájltár
   await page.click('.railnav [data-act=tab][data-id=fajl]');
   await page.setInputFiles('#fup', { name: 'Forgatókönyv.txt', mimeType: 'text/plain', buffer: Buffer.from('18:00 kapunyitás\n19:00 köszöntő') });
-  await page.waitForSelector('table >> text=Forgatókönyv.txt');
+  await page.waitForSelector('.ftile:has-text("Forgatókönyv.txt")');
   await page.screenshot({ path: `${SHOTS}/fajltar.png`, fullPage: true });
-  const href = await page.getAttribute('table a:has-text("Forgatókönyv.txt")', 'href');
+  // előnézet letöltés nélkül, a fájltár ablakában
+  await page.click('.ftile:has-text("Forgatókönyv.txt") .fopen');
+  await page.waitForSelector('.pvtxt >> text=kapunyitás');
+  const href = await page.getAttribute('.pva a:has-text("Letöltés")', 'href');
   const body = await page.evaluate(async (u) => (await fetch(u)).text(), href);
   assert.match(body, /kapunyitás/);
+  await page.click('.pva [data-act=fmenu]');
   await page.click('[data-act=fdel]');
   await page.click('[data-act=fdel-ok]');
-  await page.waitForSelector('.empty >> text=Még nincs feltöltött fájl');
-  ok('fájltár: feltöltés, megnyitás, törlés');
+  await page.waitForSelector('.empty >> text=Még nincs fájl a fájltárban');
+  ok('fájltár: feltöltés, előnézet, törlés');
 
   // --- várólista: betelt eseményre a vendég feliratkozik, a szervező felveszi
   const { id: wid } = await call('POST', '/api/events', { name: 'Telt házas bál ' + Date.now().toString(36), date: '2027-04-10', venue: 'Kisterem', cap: 1 });

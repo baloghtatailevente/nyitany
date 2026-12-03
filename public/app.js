@@ -50,7 +50,7 @@ new MutationObserver(() => {
 }).observe(document, { childList: true, subtree: true });
 
 // ------------------------------------------------------------------ állapot
-const S = { stab: 'alap', kq: '', ckg: null, pd: null, upl: null, me: null, smtp: true, offline: false, syncing: false, pend: 0, list: [], users: [], view: 'events', evId: null, tab: 'attekintes', pick: new Set(), seatMode: 'graf', rf: 'mind', q: '', cq: '', sq: '', sel: null, selTable: null, tpl: 'pre', mp: null, m: null, mw: false, draft: null, scan: null, cam: null, camErr: null, camOff: false, loading: false, rEdit: false, rItems: null, rVer: 0, rSel: null, rTool: 'sel', rHist: [], rFut: [], rStat: '', rSnap: (() => { try { return localStorage.getItem('nyitany.snap') !== '0'; } catch (_) { return true; } })() };
+const S = { fdir: null, fview: (() => { try { return localStorage.getItem('ny.fview') || 'grid'; } catch (_) { return 'grid'; } })(), pv: null, stab: 'alap', kq: '', ckg: null, pd: null, upl: null, me: null, smtp: true, offline: false, syncing: false, pend: 0, list: [], users: [], view: 'events', evId: null, tab: 'attekintes', pick: new Set(), seatMode: 'graf', rf: 'mind', q: '', cq: '', sq: '', sel: null, selTable: null, tpl: 'pre', mp: null, m: null, mw: false, draft: null, scan: null, cam: null, camErr: null, camOff: false, loading: false, rEdit: false, rItems: null, rVer: 0, rSel: null, rTool: 'sel', rHist: [], rFut: [], rStat: '', rSnap: (() => { try { return localStorage.getItem('nyitany.snap') !== '0'; } catch (_) { return true; } })() };
 let EV = null;
 // Telefonon a listás ülésrend a használható alapértelmezés: a grafikus terem 780 px széles.
 const narrow = () => window.matchMedia && window.matchMedia('(max-width:767px)').matches;
@@ -152,8 +152,8 @@ function stats(e) {
 }
 function toast(m) { const t = $('#toast'); t.innerHTML = `<div class="toast" role="status">${h(m)}</div>`; clearTimeout(toast.k); toast.k = setTimeout(() => (t.innerHTML = ''), 4200); }
 function modal(fn, wide) { S.m = fn; S.mw = wide; reModal(); }
-function reModal() { if (!S.m) { $('#modal').innerHTML = ''; return; } $('#modal').innerHTML = `<div class="ov" data-act="closeov"><div class="mp ${S.mw ? 'wide' : ''}" role="dialog" aria-modal="true">${S.m()}</div></div>`; qr(); }
-function closeM() { S.m = null; S.draft = null; $('#modal').innerHTML = ''; }
+function reModal() { if (!S.m) { $('#modal').innerHTML = ''; return; } $('#modal').innerHTML = `<div class="ov" data-act="closeov"><div class="mp ${S.mw === true ? 'wide' : S.mw || ''}" role="dialog" aria-modal="true">${S.m()}</div></div>`; qr(); }
+function closeM() { S.m = null; S.draft = null; S.pv = null; S.fm = null; $('#modal').innerHTML = ''; }
 function qr() {
   if (!window.QRCode) return;
   document.querySelectorAll('[data-qr]').forEach((el) => {
@@ -1133,18 +1133,82 @@ function pollFormV() {
 <p class="err" id="perr2" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="psave">Mentés</button></div>`;
 }
 
-// --- fájltár
+// --- fájltár: mappák, hozzáférés, előnézet (mint egy Google Drive)
 const fsize = (n) => (n >= 1048576 ? (n / 1048576).toLocaleString('hu-HU', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' kB');
-const INLINE = ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain', 'audio/mpeg', 'audio/mp4', 'video/mp4'];
-function filesV(e) {
-  const tot = e.files.reduce((s, f) => s + f.size, 0);
-  return `<label class="dropzone" id="fdrop"><input type="file" id="fup" multiple hidden><b>${S.upl ? h(S.upl) : 'Fájl feltöltése'}</b><span class="sub">${S.upl ? 'Ne zárd be az oldalt.' : 'Kattints, vagy húzd ide a fájlokat. Fájlonként legfeljebb 25 MB.'}</span></label>
-<p class="sub" style="margin:12px 0">A fájlokat mindenki látja és letöltheti, aki ehhez az eseményhez hozzá van rendelve: forgatókönyv, beszédek, zenelista, szerződések. Törölni a feltöltő és az adminisztrátor tud.</p>
-${e.files.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Fájl</th><th class="n">Méret</th><th>Feltöltötte</th><th>Időpont</th><th></th></tr></thead><tbody>${e.files.map((f) => `<tr><td class="cardh"><a href="/api/files/${f.id}${INLINE.includes(f.mime) ? '?inline=1' : ''}" ${INLINE.includes(f.mime) ? 'target="_blank" rel="noopener"' : 'download'}><b>${h(f.name)}</b></a></td><td class="n nw">${fsize(f.size)}</td><td>${h(f.by)}</td><td class="nw">${tm(f.t)}</td><td class="nw"><a class="link" href="/api/files/${f.id}" download>Letöltés</a>${f.mine ? ` <button class="link" data-act="fdel" data-id="${f.id}">Törlés</button>` : ''}</td></tr>`).join('')}</tbody></table></div><p class="sub" style="margin-top:8px">${e.files.length} fájl, összesen ${fsize(tot)} (a keret 500 MB).</p>` : '<div class="empty">Még nincs feltöltött fájl.</div>'}`;
+const INLINE = ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'video/mp4', 'video/webm'];
+const FROLES = [['none', 'Nincs hozzáférés'], ['view', 'Megtekintő'], ['edit', 'Szerkesztő']];
+const froleTxt = (r) => (FROLES.find((x) => x[0] === r) || ['', ''])[1];
+const fext = (n) => ((String(n).match(/\.([a-z0-9]{1,8})$/i) || [])[1] || '').toLowerCase();
+const TEXT_EXT = ['txt', 'csv', 'tsv', 'md', 'json', 'log', 'xml', 'yml', 'yaml', 'ini', 'srt', 'vtt'];
+/** Milyen előnézet jár a fájlhoz: img, svg, pdf, video, audio, text, vagy semmi. */
+function pvKind(f) {
+  const m = f.mime, x = fext(f.name);
+  if (/^image\/(png|jpeg|gif|webp)$/.test(m)) return 'img';
+  if (m === 'image/svg+xml' || x === 'svg') return 'svg';
+  if (m === 'application/pdf') return 'pdf';
+  if (/^video\/(mp4|webm)$/.test(m)) return 'video';
+  if (/^audio\//.test(m) && INLINE.includes(m)) return 'audio';
+  if (/^text\//.test(m) || m === 'application/json' || TEXT_EXT.includes(x)) return f.size <= 2 * 1048576 ? 'text' : null;
+  return null;
 }
-async function uploadFiles(list) {
+/** Fájltípus-jelvény: rövid felirat és színcsoport. */
+function fbadge(f) {
+  const x = fext(f.name), k = pvKind(f);
+  const grp = k === 'img' || k === 'svg' ? 'img' : k === 'pdf' ? 'pdf' : k === 'video' || k === 'audio' ? 'med' : ['doc', 'docx', 'odt', 'rtf'].includes(x) ? 'doc' : ['xls', 'xlsx', 'ods', 'csv'].includes(x) ? 'xls' : ['ppt', 'pptx', 'odp', 'key'].includes(x) ? 'ppt' : ['zip', 'rar', '7z'].includes(x) ? 'zip' : 'etc';
+  return `<i class="fic fic-${grp}" aria-hidden="true">${h((x || '?').slice(0, 4).toUpperCase())}</i>`;
+}
+const FOLDER_SVG = '<svg class="fdi" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.4l2 2h8.6A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
+const LOCK_SVG = '<svg class="lki" viewBox="0 0 24 24" aria-label="Korlátozott hozzáférés"><path d="M7 10V8a5 5 0 0 1 10 0v2h1v10H6V10zm2 0h6V8a3 3 0 0 0-6 0z"/></svg>';
+const fdirOf = (e, id) => (id == null ? null : e.folders.find((f) => f.id === id) || null);
+/** A mappa útvonala a gyökértől: [mappa, …]. */
+function fpath(e, id) { const p = []; for (let f = fdirOf(e, id), n = 0; f && n < 50; f = fdirOf(e, f.p), n++) p.unshift(f); return p; }
+/** Szerep a mappában (a gyökérben mindenki szerkesztő). */
+const fdirRole = (e, id) => (id == null ? 'edit' : fdirOf(e, id)?.role || 'none');
+/** Korlátozott-e a mappa (vagy egy szülője): nem mindenki szerkesztheti az eseményen. */
+const fRestricted = (e, f) => fpath(e, f.id).some((x) => x.acl.custom && (x.acl.all !== 'edit' || Object.values(x.acl.users || {}).some((r) => r !== 'edit')));
+/** Mappa hozzáférésének rövid leírása. */
+function aclTxt(e, f) {
+  const c = fpath(e, f.id).reverse().find((x) => x.acl.custom);
+  if (!c) return 'Mindenki szerkesztheti, aki az eseményhez hozzá van rendelve.';
+  const n = Object.keys(c.acl.users || {}).length;
+  return `${c.id === f.id ? '' : `A(z) „${h(c.name)}” mappa beállítását követi. `}Mindenki az eseményen: ${froleTxt(c.acl.all).toLowerCase()}${n ? `, ${n} személynek külön beállítva` : ''}.`;
+}
+const fsort = (a, b) => a.name.localeCompare(b.name, 'hu', { numeric: true, sensitivity: 'base' });
+function fItems(e) {
+  return { dirs: e.folders.filter((f) => f.p === S.fdir).sort(fsort), files: e.files.filter((f) => f.dir === S.fdir).sort(fsort) };
+}
+
+function filesV(e) {
+  if (S.fdir && !fdirOf(e, S.fdir)) S.fdir = null;
+  const here = fdirOf(e, S.fdir), role = fdirRole(e, S.fdir), ed = role === 'edit';
+  const { dirs, files } = fItems(e);
+  const crumbs = [`<button class="crumb" data-act="fdir" data-id="" data-fdrop="root">Fájltár</button>`, ...fpath(e, S.fdir).map((f) => `<button class="crumb" data-act="fdir" data-id="${f.id}" data-fdrop="${f.id}">${h(f.name)}</button>`)].join('<span class="crsep" aria-hidden="true">›</span>');
+  const grid = S.fview !== 'list';
+  const dirEl = (f) => grid
+    ? `<div class="ftile dir" draggable="${ed && f.role === 'edit'}" data-drag="fo:${f.id}" data-fdrop="${f.role === 'edit' ? f.id : ''}"><button class="fopen" data-act="fdir" data-id="${f.id}">${FOLDER_SVG}<span class="fnm">${h(f.name)}</span>${fRestricted(e, f) ? LOCK_SVG : ''}</button><button class="fmore" data-act="fmenu" data-id="fo:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></div>`
+    : `<tr class="frow dir" draggable="${ed && f.role === 'edit'}" data-drag="fo:${f.id}" data-fdrop="${f.role === 'edit' ? f.id : ''}"><td class="cardh"><button class="fopen" data-act="fdir" data-id="${f.id}">${FOLDER_SVG}<b>${h(f.name)}</b>${fRestricted(e, f) ? LOCK_SVG : ''}</button></td><td class="n nw">${(() => { const n = e.files.filter((x) => x.dir === f.id).length + e.folders.filter((x) => x.p === f.id).length; return n ? `${n} elem` : 'üres'; })()}</td><td>${h(f.by)}</td><td class="nw">${tm(f.t)}</td><td class="nw">${f.role === 'view' ? '<span class="sub">megtekintő</span>' : ''}</td><td class="nw"><button class="fmore" data-act="fmenu" data-id="fo:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></td></tr>`;
+  const thumb = (f) => (pvKind(f) === 'img' ? `<img src="/api/files/${f.id}?inline=1" alt="" loading="lazy" decoding="async">` : fbadge(f));
+  const fileEl = (f) => grid
+    ? `<div class="ftile" draggable="${f.edit}" data-drag="fi:${f.id}"><button class="fopen" data-act="fview" data-id="${f.id}"><span class="fth">${thumb(f)}</span><span class="fnm">${h(f.name)}</span><span class="sub fmeta">${fsize(f.size)} · ${h(f.by)}</span></button><button class="fmore" data-act="fmenu" data-id="fi:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></div>`
+    : `<tr class="frow" draggable="${f.edit}" data-drag="fi:${f.id}"><td class="cardh"><button class="fopen" data-act="fview" data-id="${f.id}">${fbadge(f)}<b>${h(f.name)}</b></button></td><td class="n nw">${fsize(f.size)}</td><td>${h(f.by)}</td><td class="nw">${tm(f.t)}</td><td class="nw"><a class="link" href="/api/files/${f.id}" download>Letöltés</a></td><td class="nw"><button class="fmore" data-act="fmenu" data-id="fi:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></td></tr>`;
+  const body = !dirs.length && !files.length
+    ? `<div class="empty fempty">${here ? 'Ez a mappa üres.' : 'Még nincs fájl a fájltárban.'}${ed ? ' Húzd ide a fájlokat, vagy használd a Feltöltés gombot.' : ''}</div>`
+    : grid
+      ? `${dirs.length ? `<h4 class="fgh">Mappák</h4><div class="fgrid dirs">${dirs.map(dirEl).join('')}</div>` : ''}${files.length ? `<h4 class="fgh">Fájlok</h4><div class="fgrid">${files.map(fileEl).join('')}</div>` : ''}`
+      : `<div class="scroll"><table class="stack ftab"><thead><tr><th>Név</th><th class="n">Méret</th><th>Tulajdonos</th><th>Időpont</th><th></th><th></th></tr></thead><tbody>${dirs.map(dirEl).join('')}${files.map(fileEl).join('')}</tbody></table></div>`;
+  return `<div class="ftool"><nav class="crumbs" aria-label="Mappa">${crumbs}</nav>
+<div class="acts"><div class="chips"><button class="chip ${grid ? 'on' : ''}" data-act="fviewm" data-id="grid">Rács</button><button class="chip ${grid ? '' : 'on'}" data-act="fviewm" data-id="list">Lista</button></div>
+${here && here.share ? `<button class="ghost sm" data-act="fshare" data-id="${here.id}">Hozzáférés</button>` : ''}${ed ? `<button class="ghost sm" data-act="fnewdir">+ Új mappa</button><label class="btn sm fupb"><input type="file" id="fup" multiple hidden>Feltöltés</label>` : ''}</div></div>
+${here ? `<p class="sub facl">${fRestricted(e, here) ? LOCK_SVG : ''}${aclTxt(e, here)}${role === 'view' ? ' <b>Te megtekintő vagy:</b> megnyithatod és letöltheted a fájlokat, de nem módosíthatsz.' : ''}</p>` : ''}
+${S.upl ? `<div class="fupl" role="status"><b>${h(S.upl)}</b> <span class="sub">Ne zárd be az oldalt.</span></div>` : ''}
+<div id="fdrop" class="fzone ${ed ? 'can' : ''}">${body}</div>
+<p class="sub" style="margin-top:14px">Az esemény fájltára összesen ${fsize(e.fused || 0)} (a keret 500 MB, fájlonként 25 MB). Kattints egy fájlra az előnézethez; mozgatáshoz húzd egy mappára vagy a fenti útvonalra.</p>`;
+}
+
+async function uploadFiles(list, dir = S.fdir) {
   const e = ev(), files = [...list];
   if (!files.length || S.upl) return;
+  if (fdirRole(e, dir) !== 'edit') { toast('Ebbe a mappába nem tölthetsz fel: csak megtekintő vagy.'); return; }
   const big = files.filter((f) => f.size > 25 * 1048576);
   if (big.length) { toast(`Túl nagy (legfeljebb 25 MB): ${big.map((f) => f.name).join(', ')}`); }
   const ok = files.filter((f) => f.size <= 25 * 1048576 && f.size > 0);
@@ -1152,7 +1216,7 @@ async function uploadFiles(list) {
   try {
     for (const f of ok) {
       S.upl = `Feltöltés: ${f.name}${ok.length > 1 ? ` (${done + 1}/${ok.length})` : ''}…`; render();
-      const r = await fetch(`/api/events/${e.id}/files?name=${encodeURIComponent(f.name)}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Nyitany': '1' }, body: f });
+      const r = await fetch(`/api/events/${e.id}/files?name=${encodeURIComponent(f.name)}${dir ? `&folder=${dir}` : ''}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Nyitany': '1' }, body: f });
       if (!r.ok) { let m = `Hiba (${r.status})`; try { m = (await r.json()).error || m; } catch (_) {} throw new Error(`${f.name}: ${m}`); }
       done++;
     }
@@ -1160,6 +1224,99 @@ async function uploadFiles(list) {
   } catch (err) { toast(err.message.includes('Failed to fetch') ? 'Nincs kapcsolat a szerverrel.' : err.message); }
   finally { S.upl = null; try { await loadEv(); } catch (_) {} render(); }
 }
+/** Fájl vagy mappa áthelyezése ("fi:ID" / "fo:ID") egy mappába (null: gyökér). */
+async function fMove(it, to) {
+  const [k, id] = String(it).split(':');
+  if (k !== 'fi' && k !== 'fo') return;
+  if (k === 'fo' && id === to) return;
+  const e = ev(), cur = k === 'fi' ? e.files.find((f) => f.id === id)?.dir : fdirOf(e, id)?.p;
+  if (cur === undefined || cur === to) return;
+  try {
+    await api('PATCH', k === 'fi' ? `/api/files/${id}` : `/api/folders/${id}`, k === 'fi' ? { folder: to } : { parent: to });
+    toast(`Áthelyezve ide: ${to ? fdirOf(e, to).name : 'Fájltár'}`);
+  } catch (err) { toast(err.message); }
+  await loadEv(); render();
+}
+
+// ablakok
+function fmenuV() {
+  const e = ev(), [k, id] = S.fm.split(':');
+  if (k === 'fo') {
+    const f = fdirOf(e, id); if (!f) return '<p>A mappa már nem létezik.</p>';
+    const ed = f.role === 'edit';
+    return `<h2 class="fmh">${FOLDER_SVG}${h(f.name)}</h2><p class="sub">Létrehozta: ${h(f.by)}, ${tm(f.t)} · Te: ${froleTxt(f.role).toLowerCase()}</p>
+<div class="fml"><button class="ghost" data-act="fdir" data-id="${f.id}">Megnyitás</button>${f.share ? `<button class="ghost" data-act="fshare" data-id="${f.id}">Hozzáférés…</button>` : ''}${ed ? `<button class="ghost" data-act="fren" data-id="fo:${f.id}">Átnevezés…</button><button class="ghost" data-act="fmove" data-id="fo:${f.id}">Áthelyezés…</button>` : ''}${f.share ? `<button class="danger" data-act="fdeldir" data-id="${f.id}">Mappa törlése</button>` : ''}</div>
+<div class="mf"><button class="ghost" data-act="x">Bezárás</button></div>`;
+  }
+  const f = e.files.find((x) => x.id === id); if (!f) return '<p>A fájl már nem létezik.</p>';
+  return `<h2 class="fmh">${fbadge(f)}${h(f.name)}</h2><p class="sub">${fsize(f.size)} · feltöltötte ${h(f.by)}, ${tm(f.t)}</p>
+<div class="fml"><button class="ghost" data-act="fview" data-id="${f.id}">${pvKind(f) ? 'Előnézet' : 'Megnyitás'}</button><a class="ghost" href="/api/files/${f.id}" download>Letöltés</a>${f.edit ? `<button class="ghost" data-act="fren" data-id="fi:${f.id}">Átnevezés…</button><button class="ghost" data-act="fmove" data-id="fi:${f.id}">Áthelyezés…</button>` : ''}${f.del ? `<button class="danger" data-act="fdel" data-id="${f.id}">Törlés</button>` : ''}</div>
+<div class="mf"><button class="ghost" data-act="x">Bezárás</button></div>`;
+}
+function fnameV() {
+  const d = S.fn;
+  return `<h2>${d.k === 'new' ? 'Új mappa' : d.k === 'fo' ? 'Mappa átnevezése' : 'Fájl átnevezése'}</h2>
+<label style="margin-top:14px"><span>Név</span><input id="fnin" value="${h(d.v)}" maxlength="200" placeholder="${d.k === 'new' ? 'például Zenék' : ''}"></label>
+<p class="err" id="fnerr" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="fnsave">${d.k === 'new' ? 'Létrehozás' : 'Mentés'}</button></div>`;
+}
+function fmoveV() {
+  const e = ev(), [k, id] = S.fmv.split(':');
+  const item = k === 'fi' ? e.files.find((f) => f.id === id) : fdirOf(e, id);
+  if (!item) return '<p>Már nem létezik.</p>';
+  const cur = k === 'fi' ? item.dir : item.p;
+  // saját maga és az almappái nem lehetnek célok
+  const banned = (f) => k === 'fo' && fpath(e, f.id).some((x) => x.id === id);
+  const tree = (pid, lvl) => e.folders.filter((f) => f.p === pid).sort(fsort).map((f) => (banned(f) ? '' : `<label class="ck fmvr" style="padding-left:${lvl * 20}px"><input type="radio" name="fmvto" value="${f.id}" ${f.role !== 'edit' ? 'disabled' : ''} ${f.id === cur ? 'checked' : ''}>${FOLDER_SVG}${h(f.name)}${f.role !== 'edit' ? ' <small class="sub">(csak megtekintő)</small>' : ''}</label>${tree(f.id, lvl + 1)}`)).join('');
+  return `<h2>Áthelyezés</h2><p class="sub">${h(item.name)}</p>
+<div class="fmvl"><label class="ck fmvr"><input type="radio" name="fmvto" value="" ${cur == null ? 'checked' : ''}><b>Fájltár</b> <small class="sub">(gyökér)</small></label>${tree(null, 1)}</div>
+<div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="fmvsave">Áthelyezés</button></div>`;
+}
+function fshareV() {
+  const e = ev(), d = S.fsh, f = fdirOf(e, d.id);
+  if (!f) return '<p>A mappa már nem létezik.</p>';
+  const par = f.p ? fdirOf(e, f.p) : null;
+  const opt = (cur) => FROLES.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('');
+  return `<h2>Hozzáférés: ${h(f.name)}</h2>
+<p class="sub">Az adminisztrátor és a mappa létrehozója (${h(f.by)}) mindig szerkesztő. Megtekintő: megnyithatja és letöltheti a fájlokat. Szerkesztő: ezen felül feltölthet, mappát hozhat létre, átnevezhet és áthelyezhet.</p>
+<div class="fshm"><label class="ck"><input type="radio" name="fshm" value="inherit" data-sh="custom" ${d.custom ? '' : 'checked'}><span><b>Ugyanaz, mint ${par ? `a(z) „${h(par.name)}” mappában` : 'a fájltár többi részén'}</b><br><small class="sub">${par ? aclTxt(e, par) : 'Mindenki szerkesztheti, aki az eseményhez hozzá van rendelve.'}</small></span></label>
+<label class="ck"><input type="radio" name="fshm" value="custom" data-sh="custom" ${d.custom ? 'checked' : ''}><span><b>Egyedi beállítás</b><br><small class="sub">Itt dönthetsz arról, ki mit tehet ebben a mappában és az almappáiban.</small></span></label></div>
+${d.custom ? `<div class="fshb"><label class="fshr"><span><b>Mindenki, aki az eseményhez hozzá van rendelve</b></span><select data-sh="all" aria-label="Mindenki">${opt(d.all)}</select></label>
+${e.fpeople.length ? `<p class="sub" style="margin:14px 0 4px">Személyenként eltérhetsz ettől:</p>${e.fpeople.map((u) => `<label class="fshr"><span>${h(u.name)}${String(u.id) === String(S.me.id) ? ' <small class="sub">(te)</small>' : ''}</span><select data-sh="u.${u.id}" aria-label="${h(u.name)}"><option value="">Mint mindenki (${froleTxt(d.all).toLowerCase()})</option>${opt(d.users[u.id] || '')}</select></label>`).join('')}` : '<p class="sub" style="margin-top:10px">Az eseményhez még nincs segéd rendelve.</p>'}
+${par && fRestricted(e, par) ? `<p class="notice" style="margin-top:12px">A szülőmappa már korlátozott: itt legfeljebb annyi jog adható, amennyi ott van.</p>` : ''}</div>` : ''}
+<p class="err" id="fsherr" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="fshsave">Mentés</button></div>`;
+}
+/** Előnézet: a fájltár ablakában, letöltés nélkül; nyilakkal lapozható a mappa fájljai között. */
+function fpreviewV() {
+  const e = ev(), f = e.files.find((x) => x.id === S.pv);
+  if (!f) return '<p>A fájl már nem létezik.</p><div class="mf"><button class="ghost" data-act="x">Bezárás</button></div>';
+  const list = e.files.filter((x) => x.dir === f.dir).sort(fsort), i = list.findIndex((x) => x.id === f.id);
+  const k = pvKind(f), src = `/api/files/${f.id}?inline=1`;
+  let body;
+  if (k === 'img') body = `<img src="${src}" alt="${h(f.name)}">`;
+  else if (k === 'svg') body = S.pvBlob && S.pvBlob.id === f.id ? `<img src="${S.pvBlob.url}" alt="${h(f.name)}">` : '<div class="pvmsg sub">Betöltés…</div>';
+  else if (k === 'pdf') body = `<iframe src="${src}" title="${h(f.name)}"></iframe>`;
+  else if (k === 'video') body = `<video src="${src}" controls autoplay playsinline></video>`;
+  else if (k === 'audio') body = `<div class="pvaud">${fbadge(f)}<b>${h(f.name)}</b><audio src="${src}" controls autoplay></audio></div>`;
+  else if (k === 'text') body = S.pvText && S.pvText.id === f.id ? `<pre class="pvtxt">${h(S.pvText.t)}</pre>` : '<div class="pvmsg sub">Betöltés…</div>';
+  else body = `<div class="pvmsg">${fbadge(f)}<p><b>Ehhez a fájltípushoz nincs előnézet.</b></p><p class="sub">${h(f.name)} · ${fsize(f.size)}</p><a class="btn" href="/api/files/${f.id}" download>Letöltés</a></div>`;
+  return `<div class="pvh"><div class="pvt">${fbadge(f)}<div><b>${h(f.name)}</b><small class="sub">${fsize(f.size)} · ${h(f.by)}, ${tm(f.t)}${list.length > 1 ? ` · ${i + 1} / ${list.length}` : ''}</small></div></div>
+<div class="pva">${list.length > 1 ? `<button class="ghost sm" data-act="fpv" data-id="${list[(i - 1 + list.length) % list.length].id}" aria-label="Előző" title="Előző (←)">‹</button><button class="ghost sm" data-act="fpv" data-id="${list[(i + 1) % list.length].id}" aria-label="Következő" title="Következő (→)">›</button>` : ''}${INLINE.includes(f.mime) ? `<a class="ghost sm" href="${src}" target="_blank" rel="noopener">Új lapon</a>` : ''}<a class="ghost sm" href="/api/files/${f.id}" download>Letöltés</a><button class="ghost sm" data-act="fmenu" data-id="fi:${f.id}">⋯</button><button class="ghost sm" data-act="x" aria-label="Bezárás">✕</button></div></div>
+<div class="pvb pv-${k || 'none'}">${body}</div>`;
+}
+/** A szöveges és SVG előnézethez a fájlt be kell tölteni (SVG-t csak képként, blobból mutatunk, így nem futhat). */
+async function fpvLoad() {
+  const e = ev(), f = e && e.files.find((x) => x.id === S.pv); if (!f) return;
+  const k = pvKind(f);
+  if ((k === 'text' && S.pvText?.id === f.id) || (k === 'svg' && S.pvBlob?.id === f.id) || (k !== 'text' && k !== 'svg')) return;
+  try {
+    const r = await fetch(`/api/files/${f.id}`, { credentials: 'same-origin' });
+    if (!r.ok) throw new Error(`Hiba (${r.status})`);
+    if (k === 'text') { const t = new TextDecoder('utf-8').decode(await r.arrayBuffer()); S.pvText = { id: f.id, t }; }
+    else { if (S.pvBlob) URL.revokeObjectURL(S.pvBlob.url); S.pvBlob = { id: f.id, url: URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'image/svg+xml' })) }; }
+  } catch (err) { toast('Az előnézet nem töltődött be: ' + err.message); }
+  if (S.pv === f.id) reModal();
+}
+function fpvOpen(id) { S.pv = id; modal(fpreviewV, 'pv'); fpvLoad(); }
 
 function staffBox(e, users) {
   const on = users.filter((u) => e.staff.some((s) => s.u === u.id));
@@ -1336,7 +1493,7 @@ async function onAct(a, id, b, x) {
     case 'appreload': location.reload(); return;
     case 'pw': modal(() => `<h2>Jelszó módosítása</h2><div class="fg" style="margin-top:14px"><label><span>Jelenlegi jelszó</span><input id="po" type="password" autocomplete="current-password"></label><label><span>Új jelszó (legalább 8 karakter)</span><input id="pn" type="password" autocomplete="new-password"></label></div><p class="err" id="perr" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="pwsave">Mentés</button></div>`); return;
     case 'pwsave': try { await api('POST', '/api/me/password', { old: $('#po').value, password: $('#pn').value }); closeM(); toast('Jelszó módosítva'); } catch (err) { formErr('perr', err.message); } return;
-    case 'openev': await rLeave(); S.pick.clear(); S.view = 'event'; S.evId = id; S.tab = 'attekintes'; S.stab = 'alap'; S.q = ''; S.cq = ''; S.sq = ''; S.rf = 'mind'; S.selTable = null; S.sel = null; S.mp = null; S.scan = null; S.ckg = null; S.kq = ''; S.camErr = null; S.camOff = false; EV = null; render(); return refresh();
+    case 'openev': await rLeave(); S.pick.clear(); S.view = 'event'; S.evId = id; S.tab = 'attekintes'; S.stab = 'alap'; S.fdir = null; S.q = ''; S.cq = ''; S.sq = ''; S.rf = 'mind'; S.selTable = null; S.sel = null; S.mp = null; S.scan = null; S.ckg = null; S.kq = ''; S.camErr = null; S.camOff = false; EV = null; render(); return refresh();
     case 'tab': await rLeave(); S.tab = id.split('.')[0]; if (id.includes('.')) S.stab = id.split('.')[1]; S.selTable = null; S.scan = null; S.ckg = null; S.camErr = null; S.camOff = false; if (S.tab === 'belep' || S.tab === 'ruhatar') primeAudio(); render(); return;
     case 'gofilter': S.tab = 'jel'; S.rf = id; render(); return;
     case 'rf': S.rf = id; render(); return;
@@ -1464,6 +1621,43 @@ async function onAct(a, id, b, x) {
     case 'pdel': { const p = e.polls.find((x) => x.id === id); S.pp = id; modal(confirmV('Szavazás törlése', `A(z) „${h(p.q)}” szavazás és minden szavazata végleg törlődik. A kiküldött levelekben lévő gombok nem fognak működni.`, 'pdel-ok', 'Törlés')); return; }
     case 'pdel-ok': await api('DELETE', `/api/polls/${S.pp}`); closeM(); toast('Szavazás törölve'); return refresh();
     // --- fájltár
+    case 'fdir': S.fdir = id || null; if (S.m) closeM(); render(); return;
+    case 'fviewm': S.fview = id; try { localStorage.setItem('ny.fview', id); } catch (_) {} render(); return;
+    case 'fview': case 'fpv': fpvOpen(id); return;
+    case 'fmenu': S.fm = id; modal(fmenuV); return;
+    case 'fnewdir': S.fn = { k: 'new', v: '' }; modal(fnameV); $('#fnin')?.focus(); return;
+    case 'fren': {
+      const [k, i] = id.split(':'), it = k === 'fi' ? e.files.find((f) => f.id === i) : fdirOf(e, i);
+      S.fn = { k, id: i, v: it.name }; modal(fnameV);
+      const inp = $('#fnin'); if (inp) { inp.focus(); const dot = k === 'fi' ? it.name.lastIndexOf('.') : -1; inp.setSelectionRange(0, dot > 0 ? dot : it.name.length); }
+      return;
+    }
+    case 'fnsave': {
+      const d = S.fn, v = $('#fnin').value.trim();
+      if (!v) return formErr('fnerr', 'Add meg a nevet.');
+      try {
+        if (d.k === 'new') await api('POST', `/api/events/${e.id}/folders`, { name: v, parent: S.fdir });
+        else await api('PATCH', d.k === 'fi' ? `/api/files/${d.id}` : `/api/folders/${d.id}`, { name: v });
+      } catch (err) { return formErr('fnerr', err.message); }
+      closeM(); toast(d.k === 'new' ? 'Mappa létrehozva' : 'Átnevezve'); return refresh();
+    }
+    case 'fmove': S.fmv = id; modal(fmoveV); return;
+    case 'fmvsave': { const r = $('input[name=fmvto]:checked'); if (!r) return; const it = S.fmv; closeM(); await fMove(it, r.value || null); return; }
+    case 'fshare': { const f = fdirOf(e, id); S.fsh = { id, custom: f.acl.custom, all: f.acl.all, users: { ...f.acl.users } }; modal(fshareV); return; }
+    case 'fshsave': {
+      const d = S.fsh;
+      try { await api('PATCH', `/api/folders/${d.id}`, { share: { custom: d.custom, all: d.all, users: d.custom ? d.users : {} } }); } catch (err) { return formErr('fsherr', err.message); }
+      closeM(); toast('Hozzáférés mentve'); return refresh();
+    }
+    case 'fdeldir': {
+      const f = fdirOf(e, id), sub = e.folders.filter((x) => fpath(e, x.id).some((y) => y.id === id)).map((x) => x.id), n = e.files.filter((x) => sub.includes(x.dir)).length;
+      S.pf = id; modal(confirmV('Mappa törlése', `A(z) „${h(f.name)}” mappa a teljes tartalmával${n ? ` (${n} fájl${sub.length > 1 ? `, ${sub.length - 1} almappa` : ''})` : ''} végleg törlődik.`, 'fdeldir-ok', 'Törlés')); return;
+    }
+    case 'fdeldir-ok': {
+      const r = await api('DELETE', `/api/folders/${S.pf}`, { confirm: true }); closeM();
+      if (S.fdir && fpath(e, S.fdir).some((x) => x.id === S.pf)) S.fdir = fdirOf(e, S.pf)?.p || null;
+      toast(r.files ? `Mappa törölve (${r.files} fájllal)` : 'Mappa törölve'); return refresh();
+    }
     case 'fdel': { const f = e.files.find((x) => x.id === id); S.pf = id; modal(confirmV('Fájl törlése', `A(z) „${h(f.name)}” végleg törlődik, a többi szervező sem éri el többé.`, 'fdel-ok', 'Törlés')); return; }
     case 'fdel-ok': await api('DELETE', `/api/files/${S.pf}`); closeM(); toast('Fájl törölve'); return refresh();
     case 'wpromote': {
@@ -1600,6 +1794,13 @@ document.addEventListener('change', async (x) => {
   if (el.id === 'pickall') { const vis = visibleRegIds(ev()); if (el.checked) vis.forEach((i) => S.pick.add(i)); else vis.forEach((i) => S.pick.delete(i)); render(); return; }
   if (el.id === 'fup') { const fl = [...(el.files || [])]; el.value = ''; return uploadFiles(fl); }
   if (el.id === 'qrfile') { const f = el.files && el.files[0]; el.value = ''; if (!f) return; S.scan = { k: 'warn', t: 'Beolvasás…' }; updCheck(); const code = await decodeImg(f).catch(() => null); if (code) await onScan(code); else { S.scan = { k: 'bad', t: 'Nem találtam QR-kódot', d: 'Próbáld újra közelebbről és jó fényben.' }; beep(false); if (S.tab === 'ruhatar') updCloak(); else updCheck(); } return; }
+  if (el.dataset.sh !== undefined && S.fsh) {
+    const k = el.dataset.sh, d = S.fsh;
+    if (k === 'custom') d.custom = el.value === 'custom';
+    else if (k === 'all') d.all = el.value;
+    else if (k.startsWith('u.')) { if (el.value) d.users[k.slice(2)] = el.value; else delete d.users[k.slice(2)]; }
+    reModal(); return;
+  }
   if (el.dataset.f) return setF(el);
   if (el.dataset.addto) { if (el.value) seatItem(el.value, el.dataset.addto); return; }
   if (el.dataset.perm) {
@@ -1629,6 +1830,8 @@ document.addEventListener('input', (x) => {
 });
 document.addEventListener('keydown', async (x) => {
   if (x.key === 'Escape' && S.m) closeM();
+  if (S.pv && S.m === fpreviewV && (x.key === 'ArrowLeft' || x.key === 'ArrowRight') && !/^(INPUT|TEXTAREA|SELECT|VIDEO|AUDIO)$/.test(x.target.tagName)) { const bs = document.querySelectorAll('.pva [data-act=fpv]'); if (bs.length) { x.preventDefault(); bs[x.key === 'ArrowLeft' ? 0 : 1].click(); } return; }
+  if (x.key === 'Enter' && x.target.id === 'fnin') { x.preventDefault(); $('[data-act=fnsave]')?.click(); return; }
   if (x.key === '/' && !S.m && !x.ctrlKey && !x.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(x.target.tagName)) {
     const f = $('#q') || $('#cq') || $('#kq') || $('#sq');
     if (f) { x.preventDefault(); f.focus(); f.select(); }
@@ -1681,10 +1884,29 @@ document.addEventListener('drop', async (x) => {
   seatItem(it, t.dataset.id);
 });
 
-// fájlok behúzása a fájltárba
-document.addEventListener('dragover', (x) => { const z = x.target.closest && x.target.closest('#fdrop'); if (z && x.dataTransfer && [...x.dataTransfer.types].includes('Files')) { x.preventDefault(); z.classList.add('over'); } });
-document.addEventListener('dragleave', (x) => { const z = x.target.closest && x.target.closest('#fdrop'); if (z && !z.contains(x.relatedTarget)) z.classList.remove('over'); });
-document.addEventListener('drop', (x) => { const z = x.target.closest && x.target.closest('#fdrop'); if (!z || !x.dataTransfer || !x.dataTransfer.files.length) return; x.preventDefault(); z.classList.remove('over'); uploadFiles(x.dataTransfer.files); });
+// fájltár: fájlok behúzása a gépről, és áthelyezés húzással (fájl/mappa egy mappára vagy az útvonalra)
+const fdropAt = (x) => { const t = x.target.closest && x.target.closest('[data-fdrop]'); return t && t.dataset.fdrop ? t : null; };
+const fdropDir = (t) => (t.dataset.fdrop === 'root' ? null : t.dataset.fdrop);
+document.addEventListener('dragover', (x) => {
+  if (S.tab !== 'fajl' || !x.dataTransfer) return;
+  const types = [...x.dataTransfer.types], t = fdropAt(x), z = x.target.closest && x.target.closest('#fdrop');
+  if (types.includes('Files')) {
+    if (t && fdirRole(ev(), fdropDir(t)) === 'edit') { x.preventDefault(); t.classList.add('over'); }
+    else if (z && z.classList.contains('can')) { x.preventDefault(); z.classList.add('over'); }
+  } else if (t && types.includes('text/plain')) { x.preventDefault(); x.dataTransfer.dropEffect = 'move'; t.classList.add('over'); }
+});
+document.addEventListener('dragleave', (x) => {
+  const t = x.target.closest && x.target.closest('[data-fdrop],#fdrop');
+  if (t && !t.contains(x.relatedTarget)) t.classList.remove('over');
+});
+document.addEventListener('drop', (x) => {
+  if (S.tab !== 'fajl' || !x.dataTransfer) return;
+  document.querySelectorAll('.over[data-fdrop],#fdrop.over').forEach((n) => n.classList.remove('over'));
+  const t = fdropAt(x), z = x.target.closest && x.target.closest('#fdrop');
+  if (x.dataTransfer.files.length) { if (!t && !z) return; x.preventDefault(); uploadFiles(x.dataTransfer.files, t ? fdropDir(t) : S.fdir); return; }
+  const it = x.dataTransfer.getData('text/plain');
+  if (t && /^f[io]:/.test(it)) { x.preventDefault(); fMove(it, fdropDir(t)); }
+});
 // több eszközös munka: a nyitott eseményt időnként frissítjük
 setInterval(async () => {
   if (!S.me || S.view !== 'event' || S.m || drag || S.rEdit || document.visibilityState !== 'visible') return;
