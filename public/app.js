@@ -1423,11 +1423,11 @@ function fpreviewV() {
   const k = pvKind(f), src = `/api/files/${f.id}?inline=1`;
   let body;
   if (k === 'img') body = `<img src="${src}" alt="${h(f.name)}">`;
-  else if (k === 'svg') body = S.pvBlob && S.pvBlob.id === f.id ? `<img src="${S.pvBlob.url}" alt="${h(f.name)}">` : '<div class="pvmsg sub">Betöltés…</div>';
+  else if (k === 'svg') body = S.pvBlob && S.pvBlob.id === f.id ? `<img src="${S.pvBlob.url}" alt="${h(f.name)}">` : loaderV('Előnézet betöltése…', true);
   else if (k === 'pdf') body = `<iframe src="${src}" title="${h(f.name)}"></iframe>`;
   else if (k === 'video') body = `<video src="${src}" controls autoplay playsinline></video>`;
   else if (k === 'audio') body = `<div class="pvaud">${fbadge(f)}<b>${h(f.name)}</b><audio src="${src}" controls autoplay></audio></div>`;
-  else if (k === 'text') body = S.pvText && S.pvText.id === f.id ? `<pre class="pvtxt">${h(S.pvText.t)}</pre>` : '<div class="pvmsg sub">Betöltés…</div>';
+  else if (k === 'text') body = S.pvText && S.pvText.id === f.id ? `<pre class="pvtxt">${h(S.pvText.t)}</pre>` : loaderV('Előnézet betöltése…', true);
   else body = `<div class="pvmsg">${fbadge(f)}<p><b>Ehhez a fájltípushoz nincs előnézet.</b></p><p class="sub">${h(f.name)} · ${fsize(f.size)}</p><a class="btn" href="/api/files/${f.id}" download>Letöltés</a></div>`;
   return `<div class="pvh"><div class="pvt">${fbadge(f)}<div><b>${h(f.name)}</b><small class="sub">${fsize(f.size)} · ${h(f.by)}, ${tm(f.t)}${list.length > 1 ? ` · ${i + 1} / ${list.length}` : ''}</small></div></div>
 <div class="pva">${list.length > 1 ? `<button class="ghost sm" data-act="fpv" data-id="${list[(i - 1 + list.length) % list.length].id}" aria-label="Előző" title="Előző (←)">‹</button><button class="ghost sm" data-act="fpv" data-id="${list[(i + 1) % list.length].id}" aria-label="Következő" title="Következő (→)">›</button>` : ''}${INLINE.includes(f.mime) ? `<a class="ghost sm" href="${src}" target="_blank" rel="noopener">Új lapon</a>` : ''}<a class="ghost sm" href="/api/files/${f.id}" download>Letöltés</a><button class="ghost sm" data-act="fmenu" data-id="fi:${f.id}">⋯</button><button class="ghost sm" data-act="x" aria-label="Bezárás">✕</button></div></div>
@@ -1503,6 +1503,9 @@ function evFormV() {
 <p class="err" id="nerr" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="evsave">${c ? 'Másolat létrehozása' : 'Esemény létrehozása'}</button></div>`;
 }
 const confirmV = (title, text, act, btn, primary) => () => `<h2>${title}</h2><p style="margin-top:10px">${text}</p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="${primary ? 'btn' : 'danger'}" data-act="${act}">${btn}</button></div>`;
+/** Betöltésjelző: kerek asztal, körülötte sorban „leülnek” a vendégek (mint a logóban). sm: kis, soron belüli változat. */
+const LDR = '<svg class="ldr" viewBox="0 0 48 48" aria-hidden="true"><circle class="lt" cx="24" cy="24" r="8.5"/><circle class="ls" cx="24.0" cy="7.0" r="3.6" style="--i:0"/><circle class="ls" cx="36.0" cy="12.0" r="3.6" style="--i:1"/><circle class="ls" cx="41.0" cy="24.0" r="3.6" style="--i:2"/><circle class="ls" cx="36.0" cy="36.0" r="3.6" style="--i:3"/><circle class="ls" cx="24.0" cy="41.0" r="3.6" style="--i:4"/><circle class="ls" cx="12.0" cy="36.0" r="3.6" style="--i:5"/><circle class="ls" cx="7.0" cy="24.0" r="3.6" style="--i:6"/><circle class="ls" cx="12.0" cy="12.0" r="3.6" style="--i:7"/></svg>';
+const loaderV = (text = 'Betöltés…', sm) => `<div class="loading${sm ? ' sm' : ''}" role="status">${LDR}<span>${text}</span></div>`;
 const formErr = (id, msg) => { const p = $('#' + id); if (p) { p.hidden = false; p.textContent = msg; } };
 
 function render() {
@@ -1512,7 +1515,7 @@ function render() {
   let b;
   if (S.view === 'users' && isAdmin()) b = usersV();
   else if (S.view === 'event' && EV && EV.id === S.evId) b = eventV();
-  else if (S.view === 'event') b = '<div class="loading">Betöltés…</div>';
+  else if (S.view === 'event') b = loaderV('Esemény betöltése…');
   else { S.view = 'events'; b = eventsV(); }
   const key = S.view + S.evId + S.tab, same = a.dataset.k === key;
   const box = a.querySelector('.pad>.scroll');
