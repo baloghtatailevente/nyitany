@@ -168,6 +168,10 @@ R('GET', '/api/events', 'user', async (ctx) => {
     anon: e.anonymized, lvl: admin ? 'admin' : 'staff', perms: admin ? AREAS : cleanPerms(e.perms), guests: Number(e.guests), paid: Number(e.paid), total: Number(e.total) }));
 });
 
+/** Eseményenként kikapcsolható funkciók. */
+const FEATURES = ['ruhatar', 'kivetito', 'szavazas', 'fajl'];
+const FEATURE_NAMES = { ruhatar: 'Ruhatár', kivetito: 'Kivetítő', szavazas: 'Szavazás', fajl: 'Fájltár' };
+
 function eventInput(b, partial) {
   const o = {};
   const has = (k) => b[k] !== undefined;
@@ -181,6 +185,10 @@ function eventInput(b, partial) {
   if (has('cap')) o.capacity = int(b.cap, 'létszámkeret', { min: 1, max: 100000 });
   if (has('open')) o.is_open = !!b.open;
   if (has('waitlistOn')) o.waitlist_on = !!b.waitlistOn;
+  if (has('featuresOff')) {
+    if (!Array.isArray(b.featuresOff) || b.featuresOff.some((k) => !FEATURES.includes(k))) throw bad('Hibás funkciólista.');
+    o.features_off = FEATURES.filter((k) => b.featuresOff.includes(k));
+  }
   if (has('gdprText')) o.gdpr_text = str(b.gdprText, 'hozzájárulás szövege', { min: 1, max: 1000 });
   if (has('gdprDays')) o.gdpr_days = int(b.gdprDays, 'törlési idő', { min: 1, max: 3650 });
   if (has('supportOn')) o.support_on = !!b.supportOn;
@@ -207,7 +215,7 @@ R('POST', '/api/events', 'admin', async (ctx) => {
        VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, 'Hozzájárulok, hogy a szervezők a megadott adataimat az esemény lebonyolításához kezeljék.'),COALESCE($8,30),$9,$10,$11,$12) RETURNING id`,
       [o.name, slug, o.event_date, o.event_time || '', o.venue, o.capacity, src ? src.gdpr_text : null, src ? src.gdpr_days : null, m.confirm_subject, m.confirm_body, m.pre_subject, m.pre_body]);
     if (src) {
-      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on]);
+      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9, features_off=$10 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on, src.features_off || []]);
       await t.run('INSERT INTO ticket_types (event_id, name, price, quota, sort) SELECT $1, name, price, quota, sort FROM ticket_types WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO form_fields (event_id, key, label, type, required, who, options, locked, sort) SELECT $1, key, label, type, required, who, options, locked, sort FROM form_fields WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO seat_tables (event_id, name, shape, seats, x, y) SELECT $1, name, shape, seats, x, y FROM seat_tables WHERE event_id=$2 ORDER BY id', [e.id, src.id]);
@@ -235,11 +243,18 @@ R('PATCH', '/api/events/:eid', 'admin', async (ctx) => {
   const keys = Object.keys(o);
   if (!keys.length) return { ok: true };
   if (o.capacity !== undefined && o.capacity < await activeCount(db, eid)) throw bad('A létszámkeret nem lehet kevesebb a már jelentkezett vendégeknél.');
+  const old = keys.includes('features_off') ? await db.one('SELECT features_off FROM events WHERE id=$1', [eid]) : null;
   await db.run(`UPDATE events SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(', ')} WHERE id=$1`, [eid, ...keys.map((k) => o[k])]);
-  const what = keys.some((k) => k.startsWith('support_')) ? `Támogatói jegy: ${o.support_on === false ? 'kikapcsolva' : o.support_on ? 'bekapcsolva' : 'módosítva'}` : keys.some((k) => k.startsWith('mail_')) ? 'E-mail sablon módosítva' : keys.some((k) => k.startsWith('gdpr')) ? 'Adatvédelmi beállítás módosítva' : keys.includes('waitlist_on') ? `Várólista ${o.waitlist_on ? 'bekapcsolva' : 'kikapcsolva'}` : 'Alapadatok módosítva';
+  const what = old ? featureLog(old.features_off || [], o.features_off) : keys.some((k) => k.startsWith('support_')) ? `Támogatói jegy: ${o.support_on === false ? 'kikapcsolva' : o.support_on ? 'bekapcsolva' : 'módosítva'}` : keys.some((k) => k.startsWith('mail_')) ? 'E-mail sablon módosítva' : keys.some((k) => k.startsWith('gdpr')) ? 'Adatvédelmi beállítás módosítva' : keys.includes('waitlist_on') ? `Várólista ${o.waitlist_on ? 'bekapcsolva' : 'kikapcsolva'}` : 'Alapadatok módosítva';
   await log(db, eid, ctx.user.name, what);
   return { ok: true };
 });
+
+function featureLog(before, after) {
+  const on = before.filter((k) => !after.includes(k)).map((k) => FEATURE_NAMES[k]);
+  const off = after.filter((k) => !before.includes(k)).map((k) => FEATURE_NAMES[k]);
+  return [on.length ? `Bekapcsolva: ${on.join(', ')}` : '', off.length ? `Kikapcsolva: ${off.join(', ')}` : ''].filter(Boolean).join('; ') || 'Funkciók módosítva';
+}
 
 R('DELETE', '/api/events/:eid', 'admin', async (ctx) => {
   const eid = id(ctx.params.eid);
@@ -275,7 +290,7 @@ async function bundle(eid, acc) {
     screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme } : null,
     files: files.map((f) => ({ id: String(f.id), name: f.name, mime: f.mime, size: Number(f.size), by: f.uploaded_by, mine: acc.lvl === 'admin' || f.uploader_id === acc.uid, t: ms(f.created_at) })),
     polls,
-    open: e.is_open, waitOn: e.waitlist_on, anon: e.anonymized,
+    open: e.is_open, waitOn: e.waitlist_on, anon: e.anonymized, off: e.features_off || [],
     // várólista: a jelentkezések kezelője látja (a vendégek adataival együtt)
     wait: wait.map((w) => ({ id: String(w.id), n: w.name, email: w.email, a: w.answers || {}, c: w.tickets || {}, ppl: Number(w.people), st: w.status, rid: w.reg_id ? String(w.reg_id) : null, t: ms(w.created_at), doneT: ms(w.done_at), by: w.done_by })), lvl: acc.lvl, perms: acc.perms, smtp: mail.smtpConfigured(),
     gdpr: { text: e.gdpr_text, days: e.gdpr_days },

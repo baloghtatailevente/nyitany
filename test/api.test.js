@@ -535,6 +535,17 @@ async function step(name, fn) {
     assert.equal((await anon('POST', `/api/public/${b.slug}/waitlist`, P('Ödön', 'odon@example.hu'))).status, 400);
     await admin('DELETE', `/api/events/${W}`, { confirm: true });
   });
+  await step('kikapcsolható funkciók', async () => {
+    assert.deepEqual((await admin('GET', `/api/events/${E}`)).data.off, [], 'alapból minden be van kapcsolva');
+    assert.equal((await szerk('PATCH', `/api/events/${E}`, { featuresOff: ['ruhatar'] })).status, 403);
+    assert.equal((await admin('PATCH', `/api/events/${E}`, { featuresOff: ['nincsilyen'] })).status, 400);
+    assert.equal((await admin('PATCH', `/api/events/${E}`, { featuresOff: ['fajl', 'ruhatar', 'ruhatar'] })).status, 200);
+    const b = (await admin('GET', `/api/events/${E}`)).data;
+    assert.deepEqual(b.off, ['ruhatar', 'fajl']);
+    assert.match(b.log[0].x, /Kikapcsolva: Ruhatár, Fájltár/);
+    assert.equal((await admin('PATCH', `/api/events/${E}`, { featuresOff: [] })).status, 200);
+    assert.deepEqual((await admin('GET', `/api/events/${E}`)).data.off, []);
+  });
   await step('eseménylista összesítői', async () => {
     const l = (await admin('GET', '/api/events')).data; const e = l.find((x) => x.id === E);
     assert.equal(e.guests, 3); assert.equal(e.lvl, 'admin'); assert.ok(e.paid >= 22400);

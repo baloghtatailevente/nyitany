@@ -249,3 +249,6 @@ CREATE TABLE IF NOT EXISTS waitlist (
   done_by     text
 );
 CREATE INDEX IF NOT EXISTS waitlist_event_idx ON waitlist (event_id, created_at);
+
+-- Eseményenként kikapcsolható funkciók (ruhatar, kivetito, szavazas, fajl): a kikapcsoltak nem jelennek meg a menüben.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS features_off text[] NOT NULL DEFAULT '{}';
