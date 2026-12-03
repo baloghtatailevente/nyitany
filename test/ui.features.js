@@ -74,6 +74,7 @@ const SHOTS = process.env.SHOTS || '/tmp/shots-f';
 
   // a keret feloldása után mehet
   await page.click('[data-act=tab][data-id=beall]');
+  await page.click('[data-act=stab][data-id=jegy]');
   const q2 = page.locator('input[data-f$=".quota"]').first();
   await q2.fill('');
   await q2.dispatchEvent('change');
@@ -87,6 +88,7 @@ const SHOTS = process.env.SHOTS || '/tmp/shots-f';
 
   // a keret nem vihető a már eladott darabszám alá
   await page.click('[data-act=tab][data-id=beall]');
+  await page.click('[data-act=stab][data-id=jegy]');
   const q3 = page.locator('input[data-f$=".quota"]').first();
   await q3.fill('1');
   await q3.dispatchEvent('change');

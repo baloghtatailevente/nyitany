@@ -202,6 +202,9 @@ button.kpi:hover b{color:var(--red)}
 .chip:hover{color:var(--ink)}
 .chip.on{color:var(--ink);border-bottom-color:var(--ink);font-weight:600}
 .chip b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.stabs{margin-bottom:28px}
+.stab2{display:grid;gap:0 48px;align-items:start}
+@media(min-width:1100px){.stab2{grid-template-columns:1fr 1fr}.stab2>.sec{margin-top:0}}
 
 /* ---------- táblák ---------- */
 table{width:100%;border-collapse:collapse;font-size:14px}
