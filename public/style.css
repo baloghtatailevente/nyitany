@@ -335,6 +335,9 @@ tbody tr:last-child td{border-bottom:0}
 .camrow .filelbl{color:var(--mut);font-size:13px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .camrow .filelbl:hover{color:var(--ink)}
 #ckc{border-top:1px solid var(--ink)}
+.pairln{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px}
+.pairln .ok{color:var(--ok);font-weight:600}
+.pcodein{font-size:34px;font-weight:600;letter-spacing:.5em;text-align:center;font-variant-numeric:tabular-nums;padding-left:.5em}
 .ckcount{display:flex;align-items:baseline;gap:8px;margin-top:4px}
 .ckcount b{font-size:clamp(48px,5vw,72px);font-weight:600;letter-spacing:-.05em;line-height:1;font-variant-numeric:tabular-nums}
 .ckin{font-size:17px;min-height:48px}

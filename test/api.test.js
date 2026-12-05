@@ -392,6 +392,50 @@ async function step(name, fn) {
     assert.equal((await szerk('GET', `/api/events/${E}`)).data.screen.token, r2.data.token);
   });
 
+  await step('beléptető kivetítő: 4 jegyű kóddal párosítva csak a saját beléptető érkezőit mutatja', async () => {
+    const tok = (await admin('GET', `/api/events/${E}`)).data.screen.token;
+    const DA = 'devAAAAAAAAAAA', DB = 'devBBBBBBBBBBB';
+    // párosítás előtt: kód, és egy érkező sem
+    let s = (await anon('GET', `/api/screen/${tok}?m=belep`)).data;
+    assert.match(s.pair.code, /^\d{4}$/); assert.equal(s.pair.by, null); assert.ok(s.pair.sid);
+    const sid = s.pair.sid, code = s.pair.code;
+    s = (await anon('GET', `/api/screen/${tok}?m=belep&sid=${sid}`)).data;
+    assert.equal(s.pair.sid, sid); assert.equal(s.pair.code, code, 'ugyanaz a kód marad');
+    const free = (await admin('GET', `/api/events/${E}`)).data.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests).slice(0, 2);
+    assert.equal(free.length, 2, 'kell két vendég');
+    for (const g of free) await admin('POST', `/api/guests/${g.id}/checkin`, { in: false });
+    await belep('POST', `/api/events/${E}/checkin`, { code: free[0].code, dev: DB });
+    assert.equal((await anon('GET', `/api/screen/${tok}?m=belep&sid=${sid}`)).data.arrivals.length, 0, 'párosítás nélkül senki');
+    // párosítás
+    assert.equal((await belep('POST', `/api/events/${E}/screen/pair`, { code: '12a', dev: DA })).status, 400);
+    assert.equal((await belep('POST', `/api/events/${E}/screen/pair`, { code, dev: 'x' })).status, 400, 'eszköz nélkül nem');
+    const wrong = String((Number(code) + 1) % 10000).padStart(4, '0');
+    assert.equal((await belep('POST', `/api/events/${E}/screen/pair`, { code: wrong, dev: DA })).status, 404);
+    assert.equal((await anon('POST', `/api/events/${E}/screen/pair`, { code, dev: DA })).status, 401);
+    const pr = await belep('POST', `/api/events/${E}/screen/pair`, { code, dev: DA });
+    assert.equal(pr.status, 200, JSON.stringify(pr.data)); assert.equal(pr.data.id, sid);
+    assert.equal((await belep('POST', `/api/events/${E}/screen/pair`, { code, dev: DA })).status, 404, 'a kód egyszer használható');
+    s = (await anon('GET', `/api/screen/${tok}?m=belep&sid=${sid}`)).data;
+    assert.equal(s.pair.code, null); assert.ok(s.pair.by);
+    // csak a párosított eszköz beléptetése látszik
+    await belep('POST', `/api/events/${E}/checkin`, { code: free[1].code, dev: DA });
+    s = (await anon('GET', `/api/screen/${tok}?m=belep&sid=${sid}`)).data;
+    assert.ok(s.arrivals.some((a) => a.id === free[1].id), 'a saját beléptetés látszik');
+    assert.ok(!s.arrivals.some((a) => a.id === free[0].id), 'a másik beléptetőé nem');
+    assert.ok((await anon('GET', `/api/screen/${tok}`)).data.arrivals.some((a) => a.id === free[0].id), 'az üdvözlő tévé mindenkit mutat');
+    // listák és leválasztás
+    assert.equal((await belep('GET', `/api/events/${E}/screen/pairs?dev=${DA}`)).data.pairs.length, 1);
+    assert.equal((await belep('GET', `/api/events/${E}/screen/pairs?dev=${DB}`)).data.pairs.length, 0);
+    assert.equal((await belep('GET', `/api/events/${E}/screen/pairs`)).status, 403, 'csak beléptetés: csak a sajátját');
+    assert.equal((await szerk('GET', `/api/events/${E}`)).data.screen.pairs.length, 1);
+    assert.equal((await belep('DELETE', `/api/events/${E}/screen/pairs/${sid}?dev=${DB}`)).status, 404, 'más eszközéhez nem nyúlhat');
+    assert.equal((await belep('DELETE', `/api/events/${E}/screen/pairs/${sid}?dev=${DA}`)).status, 200);
+    s = (await anon('GET', `/api/screen/${tok}?m=belep&sid=${sid}`)).data;
+    assert.match(s.pair.code, /^\d{4}$/, 'leválasztás után új kód'); assert.equal(s.arrivals.length, 0);
+    // a vendégek visszakapják a korábbi állapotukat (a későbbi lépések erre építenek)
+    for (const g of free) await admin('POST', `/api/guests/${g.id}/checkin`, { in: !!g.in });
+  });
+
   await step('kivetítő: saját színkombók, legfeljebb 3', async () => {
     const T = (n, bg = '#102030') => ({ name: n, bg, b1: '#aa0000', b2: '#00AA00', b3: '#0000aa', fl: '#ffee00' });
     const tok = (await admin('GET', `/api/events/${E}`)).data.screen.token || (await szerk('POST', `/api/events/${E}/screen/token`)).data.token;

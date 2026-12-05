@@ -285,11 +285,12 @@ async function bundle(eid, acc) {
   ]);
   // a vendégek megadott adatai (e-mail, telefon, válaszok) csak annak járnak, aki a jelentkezésekkel vagy levelekkel dolgozik
   const personal = can('jel', 'fiz', 'email');
+  const pairs = can('kivetito') ? await db.q('SELECT * FROM screen_pairs WHERE event_id=$1 AND dev IS NOT NULL ORDER BY paired_at', [eid]) : [];
   return {
     id: String(e.id), name: e.name, slug: e.slug, date: isoDate(e.event_date), time: e.event_time, venue: e.venue, cap: e.capacity,
     support: { on: e.support_on, name: e.support_name, price: Number(e.support_price) },
     room: { items: e.room_items || null, ver: Number(e.room_ver) },
-    screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme, themes: e.screen_themes || [] } : null,
+    screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme, themes: e.screen_themes || [], pairs: pairs.map(pairOut) } : null,
     files: files.files, folders: files.folders, fused: files.used, fpeople: files.people,
     polls,
     open: e.is_open, waitOn: e.waitlist_on, anon: e.anonymized, off: e.features_off || [],
@@ -907,6 +908,9 @@ R('POST', '/api/events/:eid/autoseat', 'user', async (ctx) => {
 });
 
 // ---------------------------------------------------------------- beléptetés
+/** A beléptető eszköz azonosítója (a böngészőjében tárolva). Hibás vagy hiányzó érték: nincs eszköz,
+    a beléptetés attól még megtörténik, csak párosított kivetítőn nem jelenik meg. */
+const devOf = (v) => (typeof v === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(v) ? v : null);
 R('POST', '/api/events/:eid/checkin', 'user', async (ctx) => {
   const eid = id(ctx.params.eid);
   await need(ctx.user, eid, 'belep');
@@ -919,7 +923,7 @@ R('POST', '/api/events/:eid/checkin', 'user', async (ctx) => {
   const base = { name: g.name, code: g.code, ticket: g.ticket, table: g.table_name, seat: g.seat_on && g.table_name && g.seat_no ? Number(g.seat_no) : null };
   if (g.cancelled) return { status: 'cancelled', ...base };
   if (op && g.checkin_op === op) { const m0 = await regMoney(db, g.registration_id); return { status: 'ok', ...base, remaining: Math.max(0, m0.total - m0.paid) }; }
-  const upd = await db.one('UPDATE guests SET checked_in_at=now(), checkin_op=COALESCE($2, checkin_op) WHERE id=$1 AND checked_in_at IS NULL RETURNING checked_in_at', [g.id, op]);
+  const upd = await db.one('UPDATE guests SET checked_in_at=now(), checkin_op=COALESCE($2, checkin_op), checkin_dev=$3 WHERE id=$1 AND checked_in_at IS NULL RETURNING checked_in_at', [g.id, op, devOf(ctx.body.dev)]);
   if (!upd) return { status: 'already', ...base, at: ms(g.checked_in_at) };
   await log(db, eid, ctx.user.name, `Beléptetve QR-kóddal: ${g.name}`);
   const m = await regMoney(db, g.registration_id);
@@ -934,6 +938,7 @@ R('POST', '/api/events/:eid/checkin-batch', 'user', async (ctx) => {
   if (!ops.length) throw bad('Nincs kiküldendő beléptetés.');
   if (ops.length > 200) throw bad('Egyszerre legfeljebb 200 beléptetés küldhető.');
   const results = [];
+  const dev = devOf(ctx.body.dev);
   let fresh = 0;
   for (const raw of ops) {
     const o = raw && typeof raw === 'object' ? raw : {};
@@ -949,8 +954,8 @@ R('POST', '/api/events/:eid/checkin-batch', 'user', async (ctx) => {
     if (g.checkin_op === op) { results.push({ ...base, status: 'ok', at: ms(g.checked_in_at) }); continue; }
     if (g.cancelled) { results.push({ ...base, status: 'cancelled' }); continue; }
     const upd = await db.one(
-      'UPDATE guests SET checked_in_at=$2, checkin_op=$3 WHERE id=$1 AND checked_in_at IS NULL RETURNING checked_in_at',
-      [g.id, at, op]);
+      'UPDATE guests SET checked_in_at=$2, checkin_op=$3, checkin_dev=$4 WHERE id=$1 AND checked_in_at IS NULL RETURNING checked_in_at',
+      [g.id, at, op, dev]);
     if (!upd) { results.push({ ...base, status: 'already', at: ms(g.checked_in_at) }); continue; }
     fresh++;
     results.push({ ...base, status: 'ok', at: ms(upd.checked_in_at) });
@@ -964,7 +969,9 @@ R('POST', '/api/guests/:gid/checkin', 'user', async (ctx) => {
   const eid = await eventOf('guests', gid);
   await need(ctx.user, eid, 'belep');
   const on = ctx.body.in === true;
-  const g = await db.one(`UPDATE guests SET checked_in_at=${on ? 'COALESCE(checked_in_at, now())' : 'NULL'} WHERE id=$1 RETURNING name`, [gid]);
+  const g = on
+    ? await db.one('UPDATE guests SET checkin_dev=CASE WHEN checked_in_at IS NULL THEN $2 ELSE checkin_dev END, checked_in_at=COALESCE(checked_in_at, now()) WHERE id=$1 RETURNING name', [gid, devOf(ctx.body.dev)])
+    : await db.one('UPDATE guests SET checked_in_at=NULL, checkin_dev=NULL WHERE id=$1 RETURNING name', [gid]);
   await log(db, eid, ctx.user.name, on ? `Beléptetve: ${g.name}` : `Beléptetés visszavonva: ${g.name}`);
   return { ok: true };
 });
@@ -1126,6 +1133,73 @@ R('POST', '/api/events/:eid/screen/ping', 'user', async (ctx) => {
   return { ok: true };
 });
 
+// --- beléptető kivetítők párosítása
+// A beléptetés módban nyitott kivetítő (?m=belep) a szervertől saját azonosítót és egy 4 jegyű kódot kap.
+// A beléptető a telefonján beírja a kódot; onnantól a kivetítő csak az ő eszközén beléptetett vendégeket mutatja.
+const PAIR_LIVE = "interval '30 seconds'"; // ennyi ideje kellett jelentkeznie a kivetítőnek, hogy a kódja érvényes legyen
+/** Új, az eseményen épp nem használt kód (0000–9999). */
+async function freePairCode(eid) {
+  await db.run(`DELETE FROM screen_pairs WHERE event_id=$1 AND dev IS NULL AND seen_at < now() - interval '10 minutes'`, [eid]);
+  const used = new Set((await db.q('SELECT code FROM screen_pairs WHERE event_id=$1 AND code IS NOT NULL', [eid])).map((r) => r.code));
+  for (let i = 0; i < 50; i++) {
+    const c = String(crypto.randomInt(10000)).padStart(4, '0');
+    if (!used.has(c)) return c;
+  }
+  throw new HttpError(503, 'Most nincs szabad párosító kód, próbáld újra.');
+}
+/** A kivetítő párosítási állapota; ha még nincs (vagy idegen az azonosító), újat kap. */
+async function screenPair(eid, sid) {
+  let p = sid ? await db.one('UPDATE screen_pairs SET seen_at=now() WHERE id=$1 AND event_id=$2 RETURNING *', [sid, eid]) : null;
+  if (!p) {
+    for (let i = 0; !p; i++) {
+      try { p = await db.one('INSERT INTO screen_pairs (id, event_id, code) VALUES ($1,$2,$3) RETURNING *', [newToken(), eid, await freePairCode(eid)]); }
+      catch (err) { if (err.code !== '23505' || i >= 3) throw err; } // két kivetítő egyszerre kapta ugyanazt a kódot
+    }
+  } else if (!p.dev && !p.code) {
+    // leválasztották: új kód
+    for (let i = 0; !p.code; i++) {
+      try { p = await db.one('UPDATE screen_pairs SET code=$2 WHERE id=$1 RETURNING *', [p.id, await freePairCode(eid)]); }
+      catch (err) { if (err.code !== '23505' || i >= 3) throw err; }
+    }
+  }
+  return p;
+}
+const pairOut = (p) => ({ id: p.id, by: p.dev_name, at: ms(p.paired_at), seen: ms(p.seen_at), live: Date.now() - ms(p.seen_at) < 30_000 });
+R('POST', '/api/events/:eid/screen/pair', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'belep');
+  ctx.limit('pair', 20, 60_000);
+  const dev = devOf(ctx.body.dev);
+  if (!dev) throw bad('Hiányzik az eszköz azonosítója. Töltsd újra az oldalt.');
+  const code = String(ctx.body.code ?? '').replace(/\D/g, '');
+  if (code.length !== 4) throw bad('A kód 4 számjegyből áll.');
+  const p = await db.one(`UPDATE screen_pairs SET dev=$3, dev_name=$4, code=NULL, paired_at=now()
+    WHERE event_id=$1 AND code=$2 AND seen_at > now() - ${PAIR_LIVE} RETURNING *`, [eid, code, dev, ctx.user.name]);
+  if (!p) throw new HttpError(404, 'Nincs ilyen kód. Nézd meg újra a kivetítőn, és hogy ugyanahhoz az eseményhez tartozik-e.');
+  await log(db, eid, ctx.user.name, 'Beléptető kivetítő párosítva');
+  return pairOut(p);
+});
+/** Az eseményen párosított kivetítők; dev megadásával csak az ehhez az eszközhöz párosítottak. */
+R('GET', '/api/events/:eid/screen/pairs', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  const acc = await need(ctx.user, eid, ['belep', 'kivetito']);
+  const dev = devOf(ctx.query.get('dev'));
+  // aki csak beléptet, a saját eszközéhez párosítottakat látja
+  if (!dev && !acc.perms.includes('kivetito')) throw forbidden();
+  const rows = await db.q(`SELECT * FROM screen_pairs WHERE event_id=$1 AND dev IS NOT NULL AND ($2::text IS NULL OR dev=$2) ORDER BY paired_at`, [eid, dev]);
+  return { pairs: rows.map(pairOut) };
+});
+R('DELETE', '/api/events/:eid/screen/pairs/:sid', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  const acc = await need(ctx.user, eid, ['belep', 'kivetito']);
+  const dev = devOf(ctx.query.get('dev'));
+  if (!dev && !acc.perms.includes('kivetito')) throw forbidden();
+  const n = await db.run('UPDATE screen_pairs SET dev=NULL, dev_name=NULL, paired_at=NULL WHERE id=$1 AND event_id=$2 AND dev IS NOT NULL AND ($3::text IS NULL OR dev=$3)', [String(ctx.params.sid).slice(0, 64), eid, dev]);
+  if (!n) throw notFound('párosított kivetítő');
+  await log(db, eid, ctx.user.name, 'Beléptető kivetítő leválasztva');
+  return { ok: true };
+});
+
 /** A szavazás eredménye lehetőségenként (nevek nélkül). */
 async function pollTally(pollId) {
   const rows = await db.q('SELECT choice, COUNT(*)::int AS c FROM poll_ballots WHERE poll_id=$1 AND choice IS NOT NULL GROUP BY choice', [pollId]);
@@ -1142,11 +1216,14 @@ R('GET', '/api/screen/:token', 'public', async (ctx) => {
   const tok = String(ctx.params.token).slice(0, 64);
   const e = await db.one('SELECT * FROM events WHERE screen_token=$1', [tok]);
   if (!e) throw notFound('kivetítő (a link megszűnt vagy hibás)');
+  // beléptetés módban a kivetítő párosítva csak a saját beléptetőjének érkezőit kapja, párosítás nélkül senkit
+  const pair = ctx.query.get('m') === 'belep' ? await screenPair(e.id, String(ctx.query.get('sid') || '').slice(0, 64)) : null;
   const [tables, arrivals, cnt, poll] = await Promise.all([
     db.q('SELECT id, name, shape, seats, x, y FROM seat_tables WHERE event_id=$1 ORDER BY id', [e.id]),
     // csak a frissen érkezők: az offline beléptetés később szinkronizált, régi időpontú sorai nem villannak fel
     db.q(`SELECT g.id, g.name, g.pos, g.table_id, g.seat_no, g.checked_in_at, g.registration_id FROM guests g JOIN registrations r ON r.id=g.registration_id
-      WHERE g.event_id=$1 AND NOT r.cancelled AND g.checked_in_at > now() - interval '90 seconds' ORDER BY g.checked_in_at, g.id LIMIT 30`, [e.id]),
+      WHERE g.event_id=$1 AND NOT r.cancelled AND g.checked_in_at > now() - interval '90 seconds' AND ($2::boolean OR g.checkin_dev = $3)
+      ORDER BY g.checked_in_at, g.id LIMIT 30`, [e.id, !pair, pair ? pair.dev : null]),
     db.one(`SELECT COUNT(*)::int AS total, COUNT(g.checked_in_at)::int AS inn FROM guests g JOIN registrations r ON r.id=g.registration_id WHERE g.event_id=$1 AND NOT r.cancelled`, [e.id]),
     db.one(`SELECT * FROM polls WHERE event_id=$1 AND status <> 'draft' ORDER BY (status='open') DESC, created_at DESC LIMIT 1`, [e.id]),
   ]);
@@ -1154,7 +1231,7 @@ R('GET', '/api/screen/:token', 'public', async (ctx) => {
   const names = e.screen_names && !e.anonymized;
   // r: a foglalás, b: ő a foglaló; az egy társaságba tartozókat a kivetítő egy üdvözlésben mutatja
   const arr = arrivals.map((g) => ({ id: String(g.id), n: names ? g.name : null, tb: g.table_id ? String(g.table_id) : null, table: tName(g.table_id), sn: seatsOn(e) && g.table_id && g.seat_no ? Number(g.seat_no) : null, t: ms(g.checked_in_at), r: String(g.registration_id), b: g.pos === 1 }));
-  if (e.screen_ping && Date.now() - ms(e.screen_ping) < 15_000) {
+  if (e.screen_ping && Date.now() - ms(e.screen_ping) < 15_000 && (!pair || pair.dev)) {
     const t0 = tables[0];
     arr.push({ id: 'proba-' + ms(e.screen_ping), n: names ? 'Próba Vendég' : null, tb: t0 ? String(t0.id) : null, table: t0 ? t0.name : null, sn: t0 && seatsOn(e) ? 1 : null, t: ms(e.screen_ping), r: 'proba', test: true });
   }
@@ -1165,6 +1242,7 @@ R('GET', '/api/screen/:token', 'public', async (ctx) => {
     tables: tables.map((t) => ({ id: String(t.id), name: t.name, shape: t.shape, seats: Number(t.seats), x: Number(t.x), y: Number(t.y) })),
     arrivals: arr, inn: Number(cnt.inn), total: Number(cnt.total),
     poll: poll ? pollPublic(poll, await pollTally(poll.id)) : null,
+    pair: pair ? { sid: pair.id, code: pair.code, by: pair.dev ? pair.dev_name : null } : null,
     now: Date.now(),
   };
 });
@@ -1655,7 +1733,7 @@ async function ensureAdmin() {
   console.log(`Első adminisztrátor létrehozva: ${email}`);
 }
 function startJobs() {
-  const run = () => Promise.all([autoAnonymize(), db.run('DELETE FROM sessions WHERE expires_at < now()')]).catch((e) => console.error('Háttérfeladat hiba:', e.message));
+  const run = () => Promise.all([autoAnonymize(), db.run('DELETE FROM sessions WHERE expires_at < now()'), db.run(`DELETE FROM screen_pairs WHERE seen_at < now() - interval '2 days'`)]).catch((e) => console.error('Háttérfeladat hiba:', e.message));
   run();
   return setInterval(run, 60 * 60 * 1000);
 }

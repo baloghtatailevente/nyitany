@@ -78,6 +78,17 @@ async function api(method, path, body, opts) {
   return d;
 }
 const OFF = () => window.NYOFF;
+/** Ennek a készüléknek az azonosítója: minden beléptetéssel elmegy, és ehhez lehet kivetítőt párosítani. */
+const DEV = (() => {
+  let v = '';
+  try { v = localStorage.getItem('ny-dev') || ''; } catch (_) {}
+  if (!/^[A-Za-z0-9_-]{8,40}$/.test(v)) {
+    const b = new Uint8Array(12); crypto.getRandomValues(b);
+    v = 'd' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem('ny-dev', v); } catch (_) {}
+  }
+  return v;
+})();
 const apiSend = (path, body) => api('POST', path, body);
 async function loadEv() {
   EV = await api('GET', '/api/events/' + S.evId);
@@ -882,12 +893,46 @@ function offBar() {
 <span class="sub">${p ? `${p} beléptetés vár kiküldésre` : 'minden beléptetés kiküldve'}${saved ? `, a vendéglista ${hhmm(saved)}-kor frissült` : ''}</span>
 ${p ? `<button class="ghost sm" data-act="sync" ${S.syncing ? 'disabled' : ''}>${S.syncing ? 'Küldés…' : 'Kiküldés most'}</button><button class="link" data-act="dropq">Sor eldobása</button>` : ''}</div>`;
 }
+// --- beléptető kivetítő párosítása: a kivetítőn látszó 4 jegyű kódot itt kell beírni
+/** Az ehhez a készülékhez párosított kivetítők (null: még nem töltöttük be ehhez az eseményhez). */
+async function loadPairs() {
+  const e = ev(); if (!e || S.offline) return;
+  try { const r = await api('GET', `/api/events/${e.id}/screen/pairs?dev=${DEV}`); S.pairs = r.pairs; S.pairsEv = e.id; }
+  catch (_) { S.pairs = S.pairs || []; S.pairsEv = e.id; }
+  const l = $('#pairln'); if (l) l.innerHTML = pairLn();
+  if (S.m === pairV) reModal();
+}
+const pairOn = (e) => featOn(e, 'kivetito') && !S.offline;
+function pairLn() {
+  const n = (S.pairs || []).length;
+  return `<span class="sub">${S.pairs == null ? 'Kivetítő…' : n ? `<b class="ok">Kivetítő párosítva</b>${n > 1 ? ` (${n})` : ''}` : 'Nincs párosított kivetítő'}</span><button class="ghost sm" data-act="pair">${n ? 'Kivetítők' : 'Kivetítő párosítása'}</button>`;
+}
+function pairV() {
+  const L = S.pairs || [];
+  return `<h2>Kivetítő párosítása</h2>
+<p class="sub" style="margin:6px 0 14px">A beléptetés kivetítőjén egy 4 jegyű kód látszik. Írd be ide: onnantól az a kivetítő csak az ezen a készüléken beléptetett vendégeket mutatja. Egy készülékhez több kivetítő is párosítható.</p>
+<label><span>Kód a kivetítőn</span><input id="pcode" class="pcodein" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" placeholder="0000" aria-describedby="perr"></label>
+<p class="err" id="perr" hidden></p>
+${L.length ? `<p class="sub" style="margin-top:18px">Ehhez a készülékhez párosítva</p>${L.map((p, i) => `<div class="ckr"><div class="who"><b>${L.length > 1 ? `${i + 1}. kivetítő` : 'Kivetítő'}</b><small>párosítva ${hhmm(p.at)}${p.live ? '' : ', most nem jelentkezik'}</small></div><button class="ghost sm" data-act="unpair" data-id="${h(p.id)}">Leválasztás</button></div>`).join('')}` : ''}
+<div class="mf"><button class="ghost" data-act="x">Bezárás</button><button class="btn" data-act="pairok">Párosítás</button></div>`;
+}
+async function doPair() {
+  const inp = $('#pcode'), code = inp ? inp.value.replace(/\D/g, '') : '';
+  if (code.length !== 4) return formErr('perr', 'A kód 4 számjegyből áll.');
+  if (inp) inp.disabled = true;
+  try { await api('POST', `/api/events/${ev().id}/screen/pair`, { code, dev: DEV }); }
+  catch (err) { if (inp) { inp.disabled = false; inp.value = ''; inp.focus(); } return formErr('perr', err.message); }
+  closeM(); toast('Kivetítő párosítva: mostantól a te beléptetéseidet mutatja');
+  await loadPairs();
+}
 function checkV(e) {
+  if (pairOn(e) && S.pairsEv !== e.id) { S.pairsEv = e.id; S.pairs = null; setTimeout(loadPairs, 0); }
   return offBar() + `<div class="ckbox">
 <div class="scanpane"><div class="scanstage ${camOK() ? 'full' : ''}">${camV()}
 <div id="scanres" aria-live="polite">${scanV()}</div></div>
 ${camOK() ? '<p class="sub">Tartsd a vendég QR-kódját a keretbe. Felismeréskor a rendszer pittyen és belépteti.</p><div class="camrow"><label class="filelbl"><input type="file" id="qrfile" accept="image/*" capture="environment" hidden>Beolvasás fotóról</label></div>' : ''}</div>
 <div><div class="panel" id="ckc">${ckCount(e)}</div>
+${pairOn(e) ? `<div class="pairln" id="pairln">${pairLn()}</div>` : ''}
 <p class="or" style="margin:18px 0 12px">vagy keresés kézzel</p>
 <label><span>QR-kód vagy név</span><input id="cq" class="ckin" type="search" placeholder="Kód vagy név" value="${h(S.cq)}" autocomplete="off"></label>
 <div id="ckres">${ckRows(e)}</div></div></div>`;
@@ -982,7 +1027,7 @@ async function doCheckin(code) {
     let r;
     const op = OFF() ? OFF().newOp() : null;
     try {
-      r = await api('POST', `/api/events/${ev().id}/checkin`, { code, op }, { timeout: 6000 });
+      r = await api('POST', `/api/events/${ev().id}/checkin`, { code, op, dev: DEV }, { timeout: 6000 });
     } catch (err) {
       if (!err.offline || !OFF()) throw err;
       // nincs kapcsolat: helyben léptetünk be, és ugyanazzal az azonosítóval tesszük sorba,
@@ -1049,7 +1094,7 @@ async function doSync(loud) {
   if (!OFF() || S.syncing || !OFF().pending()) return;
   S.syncing = true; render();
   try {
-    const r = await OFF().sync(apiSend, ev() ? ev().id : null);
+    const r = await OFF().sync(apiSend, ev() ? ev().id : null, DEV);
     S.pend = OFF().pending();
     S.offline = false;
     const dup = (r.conflicts || []).filter((c) => c.status === 'already').length;
@@ -1223,6 +1268,8 @@ function screenV(e) {
   if (!sc.token) return `<div class="sec"><h3>Kivetítő és üdvözlő tévé</h3><p style="max-width:62ch">A bejáratnál vagy a teremben lévő tévén, kivetítőn megjelenítheted, ki érkezett és hol ül, egy folyamatos üdvözlőképet, vagy a szavazás állását. A tévén csak egy linket kell megnyitni a böngészőben, bejelentkezés nélkül.</p><div class="mf" style="justify-content:flex-start"><button class="btn" data-act="scrtok">Kivetítő link létrehozása</button></div></div>`;
   return `<div class="scrg">${SCREENS.map(([m, t, d]) => `<div class="scrc"><h3>${t}</h3><p class="sub">${d}</p><div class="lk"><code>${h(screenUrl(e, m))}</code></div><div class="acts"><a class="btn sm" href="${h(screenUrl(e, m))}" target="_blank" rel="noopener">Megnyitás</a><button class="ghost sm" data-act="scrcopy" data-id="${m}">Link másolása</button></div></div>`).join('')}</div>
 <p class="sub" style="margin-top:14px">A tévén nyisd meg a linket a böngészőben, és tedd teljes képernyőre (F11, vagy koppints a képernyőre). A link bejelentkezés nélkül működik, ezért ne tedd ki nyilvánosan.</p>
+<div class="sec" style="margin-top:28px"><h3>Beléptető kivetítők</h3><p class="sub" style="margin-bottom:10px;max-width:72ch">A beléptetés kivetítője megnyitáskor egy 4 jegyű kódot mutat. A beléptető a saját telefonján, a Beléptetés lapon a „Kivetítő párosítása” gombbal írja be, és onnantól az a kivetítő csak az ő beléptetéseit mutatja. Így több bejáratnál mindegyik monitoron a saját vendégei jelennek meg.</p>
+${(sc.pairs || []).length ? (sc.pairs || []).map((p) => `<div class="ckr"><div class="who"><b>${h(p.by || 'Beléptető')}</b><small>párosítva ${hhmm(p.at)}${p.live ? ', működik' : ', most nem jelentkezik'}</small></div><button class="ghost sm" data-act="unpair" data-id="${h(p.id)}">Leválasztás</button></div>`).join('') : '<p class="sub">Még nincs párosított beléptető kivetítő.</p>'}</div>
 <div class="sec" style="margin-top:28px"><h3>Színkombó</h3><p class="sub" style="margin-bottom:12px">Elmosott színfoltok a háttérben, előttük a világosabb szín lassan folyik ide-oda, folyton változó formában. A változás pár másodpercen belül megjelenik a nyitott kivetítőkön. Ha egy tévén mást szeretnél, a linkhez írd hozzá: <code>&amp;t=</code> és a kombó neve (pl. <code>&amp;t=smaragd</code>).</p>
 <div class="thg">${SCR_THEMES.map((t) => themeSw(t, (sc.theme || 'ejfel') === t[0])).join('')}${(sc.themes || []).map((c) => `<div class="thc">${themeSw(ownSw(c), sc.theme === c.id)}<button class="link thedit" data-act="scrthedit" data-id="${h(c.id)}">Szerkesztés</button></div>`).join('')}${(sc.themes || []).length < SCR_OWN_MAX ? '<button class="thnew" data-act="scrthnew"><i aria-hidden="true">+</i><span>Saját színkombó</span></button>' : ''}</div>
 <p class="sub" style="margin-top:10px">Saját színkombóból legfeljebb ${SCR_OWN_MAX} lehet eseményenként${(sc.themes || []).length ? ` (most ${(sc.themes || []).length})` : ''}.</p></div>
@@ -1643,7 +1690,10 @@ async function onAct(a, id, b, x) {
     case 'pw': modal(() => `<h2>Jelszó módosítása</h2><div class="fg" style="margin-top:14px"><label><span>Jelenlegi jelszó</span><input id="po" type="password" autocomplete="current-password"></label><label><span>Új jelszó (legalább 8 karakter)</span><input id="pn" type="password" autocomplete="new-password"></label></div><p class="err" id="perr" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="pwsave">Mentés</button></div>`); return;
     case 'pwsave': try { await api('POST', '/api/me/password', { old: $('#po').value, password: $('#pn').value }); closeM(); toast('Jelszó módosítva'); } catch (err) { formErr('perr', err.message); } return;
     case 'openev': await rLeave(); S.pick.clear(); S.view = 'event'; S.evId = id; S.tab = 'attekintes'; S.stab = 'alap'; S.fdir = null; S.q = ''; S.cq = ''; S.sq = ''; S.rf = 'mind'; S.selTable = null; S.sel = null; S.mp = null; S.scan = null; S.ckg = null; S.kq = ''; S.camErr = null; S.camOff = false; EV = null; render(); return refresh();
-    case 'tab': await rLeave(); S.tab = id.split('.')[0]; if (id.includes('.')) S.stab = id.split('.')[1]; S.selTable = null; S.scan = null; S.ckg = null; S.camErr = null; S.camOff = false; if (S.tab === 'belep' || S.tab === 'ruhatar') primeAudio(); render(); return;
+    case 'tab': await rLeave(); S.tab = id.split('.')[0]; if (id.includes('.')) S.stab = id.split('.')[1]; S.selTable = null; S.scan = null; S.ckg = null; S.camErr = null; S.camOff = false; if (S.tab === 'belep' || S.tab === 'ruhatar') primeAudio(); render();
+      // a párosított beléptető kivetítők közben változhattak (más telefonról): friss lista
+      if (S.tab === 'kivetito' && !S.offline) refresh();
+      return;
     case 'gofilter': S.tab = 'jel'; S.rf = id; render(); return;
     case 'rf': S.rf = id; render(); return;
     case 'pick': {
@@ -1874,7 +1924,7 @@ async function onAct(a, id, b, x) {
     case 'ckin': {
       const { g } = findG(e, id);
       try {
-        await api('POST', `/api/guests/${id}/checkin`, { in: !g.in }, { timeout: 6000 });
+        await api('POST', `/api/guests/${id}/checkin`, { in: !g.in, dev: DEV }, { timeout: 6000 });
         await loadEv(); updCheck();
         toast(!g.in ? `${g.n} beléptetve` : 'Visszavonva');
       } catch (err) {
@@ -1891,6 +1941,15 @@ async function onAct(a, id, b, x) {
       return;
     }
     case 'sync': return doSync(true);
+    case 'pair': modal(pairV); setTimeout(() => $('#pcode')?.focus(), 30); loadPairs(); return;
+    case 'pairok': return doPair();
+    case 'unpair': {
+      const own = (S.pairs || []).some((p) => p.id === id);
+      await api('DELETE', `/api/events/${e.id}/screen/pairs/${encodeURIComponent(id)}${own ? `?dev=${DEV}` : ''}`);
+      toast('Leválasztva: a kivetítőn újra a párosító kód látszik');
+      if (own) await loadPairs();
+      return S.tab === 'kivetito' ? refresh() : undefined;
+    }
     case 'dropq': {
       const p = OFF() ? OFF().pending() : 0;
       modal(confirmV('Beléptetési sor eldobása', `${p} olyan beléptetés van, ami még nem jutott el a szerverre. Ha eldobod, ezek véglegesen elvesznek, és az érintett vendégek a szerveren nem lesznek beléptetve. Csak akkor használd, ha a kiküldés sehogy nem sikerül.`, 'dropq-ok', `Eldobás (${p})`));
@@ -2008,6 +2067,7 @@ document.addEventListener('input', (x) => {
   const el = x.target, e = ev();
   if (el.dataset && el.dataset.th && S.thd) { S.thd[el.dataset.th] = el.value; const pv = $('#thprev'); if (pv) pv.innerHTML = thPrev(S.thd); return; }
   if (el.id === 'q') { S.q = el.value; const t = $('#rtb'); if (t) t.innerHTML = regRows(e); return; }
+  if (el.id === 'pcode') { const v = el.value.replace(/\D/g, '').slice(0, 4); if (v !== el.value) el.value = v; if (v.length === 4) doPair(); return; }
   if (el.id === 'cq') { S.cq = el.value; $('#ckres').innerHTML = ckRows(e); return; }
   if (el.id === 'kq') { S.kq = el.value; const l = $('#cklist'); l.innerHTML = cloakRows(e); l.nyLast = l.innerHTML; return; }
   if (el.id === 'sq') { S.sq = el.value; $('#uslist').innerHTML = unseatList(e); return; }
@@ -2017,6 +2077,7 @@ document.addEventListener('input', (x) => {
 document.addEventListener('keydown', async (x) => {
   if (x.key === 'Escape' && S.m) closeM();
   if (S.pv && S.m === fpreviewV && (x.key === 'ArrowLeft' || x.key === 'ArrowRight') && !/^(INPUT|TEXTAREA|SELECT|VIDEO|AUDIO)$/.test(x.target.tagName)) { const bs = document.querySelectorAll('.pva [data-act=fpv]'); if (bs.length) { x.preventDefault(); bs[x.key === 'ArrowLeft' ? 0 : 1].click(); } return; }
+  if (x.key === 'Enter' && x.target.id === 'pcode') { x.preventDefault(); doPair(); return; }
   if (x.key === 'Enter' && x.target.id === 'fnin') { x.preventDefault(); $('[data-act=fnsave]')?.click(); return; }
   if (x.key === '/' && !S.m && !x.ctrlKey && !x.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(x.target.tagName)) {
     const f = $('#q') || $('#cq') || $('#kq') || $('#sq');

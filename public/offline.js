@@ -85,13 +85,13 @@
     },
 
     /** A sor kiküldése. send(path, body) a hívó API-függvénye. Csak a nyugtázott műveletek törlődnek. */
-    async sync(send, id) {
+    async sync(send, id, dev) {
       const eid = id || cur;
       if (!eid) return { sent: 0 };
       const q = api.queue(eid);
       if (!q.length) return { sent: 0 };
       const batch = q.slice(0, 200);
-      const r = await send(`/api/events/${eid}/checkin-batch`, { ops: batch.map((o) => ({ op: o.op, code: o.code, at: o.at })) });
+      const r = await send(`/api/events/${eid}/checkin-batch`, { dev, ops: batch.map((o) => ({ op: o.op, code: o.code, at: o.at })) });
       const acked = new Set((r.results || []).map((x) => x.op));
       const rest = api.queue(eid).filter((o) => !acked.has(o.op));
       if (rest.length) put(K.q(eid), rest); else del(K.q(eid));

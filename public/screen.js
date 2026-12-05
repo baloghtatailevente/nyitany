@@ -12,6 +12,38 @@ const POLL_MS = 2000;
 // ennyi ideig látszik egy érkező; ha többen várnak, rövidebb ideig, hogy a sor ne maradjon le
 const SHOW = MODE === 'belep' ? 8000 : 6500, SHOW_BUSY = MODE === 'belep' ? 4500 : 4000, SHOW_ADD = 4000;
 const MSG_MS = 7000;
+// Beléptetés módban a kivetítő saját azonosítója: ezzel ismeri fel a szerver, hogy melyik beléptetőhöz párosították.
+// Minden lap (ablak) külön kivetítő, külön párosítással: az azonosító a lap sessionStorage-ében van, így
+// újratöltéskor megmarad, de egy másik lap vagy ablak nem kapja meg. A megkettőzött lap viszont örökli a
+// sessionStorage-et: ezért a lapok jelzik egymásnak, melyik azonosítót használják, és ütközéskor a később
+// nyitott lap eldobja, és új kódot kér.
+const SID_KEY = 'ny-scr-sid';
+const born = Date.now() + Math.random();
+const chan = MODE === 'belep' && 'BroadcastChannel' in window ? new BroadcastChannel('ny-scr-sid') : null;
+let sid = '';
+const taken = new Set();
+function setSid(v) {
+  sid = v;
+  try { if (v) sessionStorage.setItem(SID_KEY, v); else sessionStorage.removeItem(SID_KEY); } catch (_) {}
+  if (chan && v) chan.postMessage({ has: v, born });
+}
+if (chan) chan.onmessage = ({ data: m }) => {
+  if (!m) return;
+  if (m.ask && sid) chan.postMessage({ has: sid, born });
+  if (!m.has) return;
+  taken.add(m.has);
+  if (m.has !== sid || m.born === born) return;
+  if (m.born < born) { setSid(''); queue.length = 0; cur = null; load(); } // a régebbi lapé marad
+  else chan.postMessage({ has: sid, born });
+};
+/** Induláskor: a lap korábbi azonosítója (újratöltés), ha egy másik lap nem használja épp. */
+async function pickSid() {
+  let own = '';
+  try { own = sessionStorage.getItem(SID_KEY) || ''; } catch (_) {}
+  if (own && chan) { chan.postMessage({ ask: 1 }); await new Promise((r) => setTimeout(r, 300)); }
+  setSid(own && !taken.has(own) ? own : '');
+}
+const unpaired = () => MODE === 'belep' && D && D.pair && !D.pair.by;
 
 let D = null, gone = null, offline = false, first = true;
 const seen = new Set();
@@ -99,6 +131,10 @@ function mapSvg(d, tbs, seatsOf = () => []) {
 const when = (d) => `${dd(d.date)}${d.time ? ', ' + h(d.time) : ''} · ${h(d.venue)}`;
 function idleHtml() {
   const d = D;
+  if (unpaired()) {
+    const c = String(d.pair.code || '');
+    return `<div class="sc-idle sc-pair" data-k="${h(c)}"><span class="kick">Kivetítő párosítása</span><div class="pcode" aria-label="Párosító kód: ${h(c.split('').join(' '))}">${c.split('').map((x) => `<i>${h(x)}</i>`).join('')}</div><p>A beléptető telefonján: Beléptetés, Kivetítő párosítása, és írd be ezt a kódot.<br>Ezután itt csak az ő beléptetései jelennek meg.</p></div>`;
+  }
   if (MODE === 'belep') return `<div class="sc-idle"><span class="kick">Üdvözlünk</span><h1>${h(d.name)}</h1><p>A belépéshez mutasd fel a QR-kódodat.</p></div>`;
   if (MODE === 'udv') {
     const msgs = d.msgs.length ? d.msgs : [when(d)];
@@ -145,7 +181,7 @@ function fillBars() {
 }
 function footHtml() {
   const d = D;
-  if (MODE === 'belep') return `<span>${when(d)}</span><span>Bent: <b>${d.inn}</b> / ${d.total} vendég</span>`;
+  if (MODE === 'belep') return `<span>${when(d)}${d.pair && d.pair.by ? ` · Beléptető: ${h(d.pair.by)}` : ''}</span><span>Bent: <b>${d.inn}</b> / ${d.total} vendég</span>`;
   if (MODE === 'szav') return `<span>${d.poll ? (d.poll.status === 'open' ? 'A szavazás nyitva van' : 'A szavazás lezárult') : ''}</span><span>${d.poll ? `<b>${d.poll.votes}</b> szavazat${d.poll.status === 'open' ? ' · szavazni a levélben kapott gombbal lehet' : ''}` : ''}</span>`;
   return `<span>${when(d)}</span><span></span>`;
 }
@@ -221,7 +257,7 @@ function draw() {
     startFlows();
   }
   // az esemény neve fent kicsiben, ha a nagy cím épp mást mutat
-  put('#ev', MODE === 'szav' || cur ? h(D.name) : '');
+  put('#ev', MODE === 'szav' || cur || unpaired() ? h(D.name) : '');
   if (put('#L0', idleHtml()) || MODE === 'szav') fillBars();
   stage();
   put('#foot', footHtml());
@@ -232,11 +268,16 @@ function draw() {
 // --- adatok
 async function load() {
   try {
-    const r = await fetch('/api/screen/' + encodeURIComponent(token), { cache: 'no-store' });
+    const asked = sid, q = MODE === 'belep' ? `?m=belep&sid=${encodeURIComponent(sid)}` : '';
+    const r = await fetch('/api/screen/' + encodeURIComponent(token) + q, { cache: 'no-store' });
     const d = await r.json().catch(() => null);
     if (r.status === 404) { gone = (d && d.error) || 'A link megszűnt.'; D = null; draw(); return; }
     if (!r.ok || !d) throw new Error('hiba');
     gone = null; offline = false;
+    if (asked !== sid) return; // közben eldobtuk az azonosítót (másik lap használja): ez a válasz már nem a miénk
+    if (d.pair && d.pair.sid !== sid) setSid(d.pair.sid);
+    // leválasztották: ami épp kint volt vagy várt, már nem ennek a kivetítőnek szól
+    if (d.pair && !d.pair.by) { queue.length = 0; cur = null; }
     for (const a of d.arrivals) {
       const k = a.id + ':' + a.t;
       if (seen.has(k)) continue;
@@ -272,7 +313,9 @@ document.addEventListener('visibilitychange', wake);
 wake();
 
 document.title = { belep: 'Kivetítő: beléptetés', udv: 'Üdvözlő tévé', szav: 'Kivetítő: szavazás' }[MODE];
-load();
-setInterval(load, POLL_MS);
-setInterval(tick, 250);
+(MODE === 'belep' ? pickSid() : Promise.resolve()).then(() => {
+  load();
+  setInterval(load, POLL_MS);
+  setInterval(tick, 250);
+});
 }

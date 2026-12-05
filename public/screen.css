@@ -63,6 +63,12 @@ h1{text-shadow:0 .04em .5em color-mix(in srgb,var(--bg) 35%,transparent)}
 .sc-idle{display:grid;gap:3vh;justify-items:start}
 .sc-idle h1{font-size:clamp(40px,8.5vw,170px);font-weight:700;letter-spacing:-.05em;line-height:.92;text-wrap:balance}
 .sc-idle p{font-size:clamp(16px,2.2vw,42px);color:var(--mut)}
+/* beléptető kivetítő párosítás előtt: a 4 jegyű kód nagyban, számjegyenként külön mezőben */
+.pcode{display:flex;gap:1.4vw}
+.pcode i{font-style:normal;display:grid;place-items:center;width:1.25em;height:1.5em;font-size:clamp(56px,11vw,240px);font-weight:700;font-variant-numeric:tabular-nums;line-height:1;border-radius:.16em;background:color-mix(in srgb,var(--ink) 8%,transparent);border:2px solid color-mix(in srgb,var(--sh) 55%,transparent);animation:pin .7s cubic-bezier(.2,.8,.2,1) both}
+.pcode i:nth-child(2){animation-delay:.06s}.pcode i:nth-child(3){animation-delay:.12s}.pcode i:nth-child(4){animation-delay:.18s}
+@keyframes pin{from{opacity:0;transform:translateY(.25em)}}
+@media (prefers-reduced-motion:reduce){.pcode i{animation:none}}
 .rot{min-height:2.6em;font-size:clamp(22px,3.2vw,64px);font-weight:500;letter-spacing:-.02em;line-height:1.25}
 .rot span{display:block;animation:fadeup 1s ease-out}
 

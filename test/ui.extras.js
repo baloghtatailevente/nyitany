@@ -115,9 +115,49 @@ async function call(m, p, b) {
   await tv.screenshot({ path: `${SHOTS}/tv-udv-erkezo.png` });
   ok('üdvözlő tévé: üzenetek, az üdvözlés helyére áttűnik a vendég neve és asztala');
 
+  // beléptető kivetítő: előbb egy 4 jegyű kódot mutat, ezt a beléptető a saját telefonján írja be
   await tv.goto(links[0]);
-  await tv.waitForSelector('#L0.on .sc-idle h1');
+  await tv.waitForSelector('#L0.on .pcode');
+  const pcode = (await tv.textContent('.pcode')).trim();
+  assert.match(pcode, /^\d{4}$/);
+  await tv.screenshot({ path: `${SHOTS}/tv-belep-kod.png` });
   await page.bringToFront();
+  await page.click('.railnav [data-act=tab][data-id=belep]');
+  await page.waitForSelector('#pairln >> text=Nincs párosított kivetítő');
+  await page.click('[data-act=pair]');
+  await page.fill('#pcode', '1');
+  await page.fill('#pcode', pcode); // a negyedik számjegynél magától párosít
+  await page.waitForSelector('.toast >> text=Kivetítő párosítva');
+  await page.waitForSelector('#pairln >> text=Kivetítő párosítva');
+  const DEV = await page.evaluate(() => localStorage.getItem('ny-dev'));
+  await tv.bringToFront();
+  await tv.waitForSelector('#L0.on .sc-idle h1', { timeout: 8000 });
+  assert.equal(await tv.locator('.pcode').count(), 0);
+  assert.match(await tv.textContent('#foot'), /Beléptető: Teszt Admin|Beléptető: /);
+  ok('beléptető kivetítő: párosítás a kivetítőn látszó 4 jegyű kóddal');
+  // ugyanabban a böngészőben nyitott második kivetítő külön kivetítő: saját kód, külön párosítás
+  const tv2 = await ctx.newPage(); watch(tv2);
+  await tv2.goto(links[0]);
+  await tv2.waitForSelector('#L0.on .pcode');
+  assert.notEqual((await tv2.textContent('.pcode')).trim(), pcode, 'a második lap új kódot kap');
+  // megkettőzött lap (örökli a sessionStorage-et): a később nyitott eldobja az azonosítót, az első párosítva marad
+  const sid1 = await tv.evaluate(() => sessionStorage.getItem('ny-scr-sid'));
+  assert.ok(sid1);
+  const tv3 = await ctx.newPage(); watch(tv3);
+  await tv3.addInitScript((v) => sessionStorage.setItem('ny-scr-sid', v), sid1);
+  await tv3.goto(links[0]);
+  await tv3.waitForSelector('#L0.on .pcode');
+  assert.notEqual(await tv3.evaluate(() => sessionStorage.getItem('ny-scr-sid')), sid1);
+  await tv.bringToFront();
+  await tv.reload();
+  await tv.waitForSelector('#L0.on .sc-idle h1', { timeout: 8000 });
+  assert.equal(await tv.locator('.pcode').count(), 0, 'újratöltés után is párosítva');
+  await tv2.close(); await tv3.close();
+  ok('beléptető kivetítő: minden lap külön párosítandó, újratöltéskor megmarad');
+  await page.bringToFront();
+  await page.click('.railnav [data-act=tab][data-id=kivetito]');
+  await page.waitForSelector('.sec h3 >> text=Beléptető kivetítők');
+  await page.waitForSelector('.sec [data-act=unpair]', { timeout: 6000 }); // a Kivetítő lapon is látszik
   await page.click('[data-act=scrping]');
   await page.waitForSelector('.toast >> text=Próbaüdvözlés elküldve');
   await tv.bringToFront();
@@ -129,14 +169,14 @@ async function call(m, p, b) {
   ok('beléptetés kivetítő: név, asztal, kiemelt asztal a teremben');
   // egy társaság: aki az épp kint lévő foglaló után lép be, ugyanahhoz az üdvözléshez adódik hozzá
   const lilik = G.filter((g) => g.n.startsWith('Nagy Lili'));
-  await call('POST', `/api/events/${eid}/checkin`, { code: lilik[0].code });
+  await call('POST', `/api/events/${eid}/checkin`, { code: lilik[0].code, dev: DEV });
   await tv.waitForSelector('.layer.on .gname >> text=Nagy Lili', { timeout: 20000 });
   const layer = await tv.$eval('.layer.on', (l) => l.id);
-  await call('POST', `/api/events/${eid}/checkin`, { code: lilik[1].code });
+  await call('POST', `/api/events/${eid}/checkin`, { code: lilik[1].code, dev: DEV });
   await tv.waitForSelector(`#${layer}.on .gname .more >> text=+ 1 fő`, { timeout: 6000 });
   assert.equal(await tv.locator('.layer.on').count(), 1, 'nem vált külön képre');
   assert.equal((await tv.textContent(`#${layer} .gname`)).trim(), 'Nagy Lili+ 1 fő', 'egy név és a többiek létszáma');
-  await call('POST', `/api/events/${eid}/checkin`, { code: lilik[2].code });
+  await call('POST', `/api/events/${eid}/checkin`, { code: lilik[2].code, dev: DEV });
   await tv.waitForSelector(`#${layer}.on .gname .more >> text=+ 2 fő`, { timeout: 6000 });
   assert.match(await tv.textContent(`#${layer} .tbl span`), /A helyetek|Az asztal(otok|aitok)/);
   // ha van székük, a szék is kiíródik, és a rajzon is ki van emelve

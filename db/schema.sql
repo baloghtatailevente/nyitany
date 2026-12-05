@@ -294,3 +294,20 @@ DO $$ BEGIN
     INSERT INTO schema_flags (key) VALUES ('seat_no_v1');
   END IF;
 END $$;
+
+-- Beléptető kivetítők párosítása (mint az AirPlay): a beléptetés módban nyitott kivetítő kap egy saját azonosítót
+-- és egy 4 jegyű kódot; a beléptető a saját telefonján beírja a kódot, és onnantól a kivetítő csak az ő
+-- beléptetéseit mutatja. dev: a beléptető eszköz azonosítója (a böngészőjében tárolva), a vendég sorában
+-- checkin_dev-ként rögzül. Párosítás után a kód törlődik; leválasztáskor a kivetítő új kódot kap.
+CREATE TABLE IF NOT EXISTS screen_pairs (
+  id          text PRIMARY KEY,
+  event_id    integer NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  code        text,
+  dev         text,
+  dev_name    text,
+  seen_at     timestamptz NOT NULL DEFAULT now(),
+  paired_at   timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS screen_pairs_code_uq ON screen_pairs (event_id, code) WHERE code IS NOT NULL;
+CREATE INDEX IF NOT EXISTS screen_pairs_dev_idx ON screen_pairs (event_id, dev);
+ALTER TABLE guests ADD COLUMN IF NOT EXISTS checkin_dev text;
