@@ -10,7 +10,10 @@ const qm = new URLSearchParams(location.search).get('m');
 const MODE = ['belep', 'udv', 'szav'].includes(qm) ? qm : 'udv';
 const POLL_MS = 2000;
 // ennyi ideig látszik egy érkező; ha többen várnak, rövidebb ideig, hogy a sor ne maradjon le
-const SHOW = MODE === 'belep' ? 8000 : 6500, SHOW_BUSY = MODE === 'belep' ? 4500 : 4000, SHOW_ADD = 4000;
+// a beléptetésnél az idő a Kivetítő lapon állítható (D.show másodperc)
+const SHOW_ADD = 4000;
+const showMs = () => (MODE === 'belep' ? Math.min(60, Math.max(3, Number(D && D.show) || 8)) * 1000 : 6500);
+const busyMs = () => Math.min(showMs(), MODE === 'belep' ? 4500 : 4000);
 const MSG_MS = 7000;
 // Beléptetés módban a kivetítő saját azonosítója: ezzel ismeri fel a szerver, hogy melyik beléptetőhöz párosították.
 // Minden lap (ablak) külön kivetítő, külön párosítással: az azonosító a lap sessionStorage-ében van, így
@@ -54,7 +57,7 @@ function addArrival(a) {
     cur.items.push(a); cur.added = a;
     // hogy a később érkezőt is el lehessen olvasni, kicsit tovább marad kint
     curUntil = Math.max(curUntil, Date.now() + SHOW_ADD);
-    curAt = Math.max(curAt, Date.now() + SHOW_ADD - SHOW_BUSY); // ha mások is várnak, akkor is kapjon ennyi időt
+    curAt = Math.max(curAt, Date.now() + SHOW_ADD - busyMs()); // ha mások is várnak, akkor is kapjon ennyi időt
     return;
   }
   const q = !a.test && queue.find((g) => g.r === a.r);
@@ -297,9 +300,9 @@ function tick() {
   const now = Date.now();
   let changed = false;
   // ha közben újabb vendég érkezett, a mostani rövidebb ideig marad kint
-  if (cur && queue.length) curUntil = Math.min(curUntil, curAt + SHOW_BUSY);
+  if (cur && queue.length) curUntil = Math.min(curUntil, curAt + busyMs());
   if (cur && now >= curUntil) { cur = null; changed = true; }
-  if (!cur && queue.length && D) { cur = queue.shift(); curAt = now; curUntil = now + (queue.length ? SHOW_BUSY : SHOW); changed = true; }
+  if (!cur && queue.length && D) { cur = queue.shift(); curAt = now; curUntil = now + (queue.length ? busyMs() : showMs()); changed = true; }
   if (MODE === 'udv' && D && D.msgs.length > 1 && now - msgAt >= MSG_MS) { msgI++; msgAt = now; changed = true; }
   if (changed) draw(); else clock();
 }

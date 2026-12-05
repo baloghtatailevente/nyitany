@@ -217,7 +217,7 @@ R('POST', '/api/events', 'admin', async (ctx) => {
        VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, 'Hozzájárulok, hogy a szervezők a megadott adataimat az esemény lebonyolításához kezeljék.'),COALESCE($8,30),$9,$10,$11,$12) RETURNING id`,
       [o.name, slug, o.event_date, o.event_time || '', o.venue, o.capacity, src ? src.gdpr_text : null, src ? src.gdpr_days : null, m.confirm_subject, m.confirm_body, m.pre_subject, m.pre_body]);
     if (src) {
-      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9, features_off=$10, mail_wait_subject=$11, mail_wait_body=$12, mail_poll_subject=$13, mail_poll_body=$14, screen_themes=$15::jsonb WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on, src.features_off || [], src.mail_wait_subject, src.mail_wait_body, src.mail_poll_subject, src.mail_poll_body, JSON.stringify(src.screen_themes || [])]);
+      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9, features_off=$10, mail_wait_subject=$11, mail_wait_body=$12, mail_poll_subject=$13, mail_poll_body=$14, screen_themes=$15::jsonb, screen_show=$16 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on, src.features_off || [], src.mail_wait_subject, src.mail_wait_body, src.mail_poll_subject, src.mail_poll_body, JSON.stringify(src.screen_themes || []), src.screen_show]);
       await t.run('INSERT INTO ticket_types (event_id, name, price, quota, sort) SELECT $1, name, price, quota, sort FROM ticket_types WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO form_fields (event_id, key, label, type, required, who, options, locked, sort) SELECT $1, key, label, type, required, who, options, locked, sort FROM form_fields WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO seat_tables (event_id, name, shape, seats, x, y) SELECT $1, name, shape, seats, x, y FROM seat_tables WHERE event_id=$2 ORDER BY id', [e.id, src.id]);
@@ -290,7 +290,7 @@ async function bundle(eid, acc) {
     id: String(e.id), name: e.name, slug: e.slug, date: isoDate(e.event_date), time: e.event_time, venue: e.venue, cap: e.capacity,
     support: { on: e.support_on, name: e.support_name, price: Number(e.support_price) },
     room: { items: e.room_items || null, ver: Number(e.room_ver) },
-    screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme, themes: e.screen_themes || [], pairs: pairs.map(pairOut) } : null,
+    screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme, themes: e.screen_themes || [], show: Number(e.screen_show), pairs: pairs.map(pairOut) } : null,
     files: files.files, folders: files.folders, fused: files.used, fpeople: files.people,
     polls,
     open: e.is_open, waitOn: e.waitlist_on, anon: e.anonymized, off: e.features_off || [],
@@ -1070,6 +1070,7 @@ R('PATCH', '/api/events/:eid/screen', 'user', async (ctx) => {
     await db.run('UPDATE events SET screen_msgs=$2::jsonb WHERE id=$1', [eid, JSON.stringify(msgs)]);
   }
   if (b.names !== undefined) await db.run('UPDATE events SET screen_names=$2 WHERE id=$1', [eid, !!b.names]);
+  if (b.show !== undefined) await db.run('UPDATE events SET screen_show=$2 WHERE id=$1', [eid, int(b.show, 'megjelenítési idő (3–60 másodperc)', { min: 3, max: 60 })]);
   if (b.theme !== undefined) {
     const own = (await db.one('SELECT screen_themes FROM events WHERE id=$1', [eid])).screen_themes || [];
     if (!SCREEN_THEMES.includes(b.theme) && !own.some((t) => t.id === b.theme)) throw bad('Ismeretlen színkombó.');
@@ -1237,7 +1238,7 @@ R('GET', '/api/screen/:token', 'public', async (ctx) => {
   }
   return {
     name: e.name, date: isoDate(e.event_date), time: e.event_time, venue: e.venue,
-    msgs: e.screen_msgs || [], names, theme: e.screen_theme, themes: e.screen_themes || [],
+    msgs: e.screen_msgs || [], names, theme: e.screen_theme, themes: e.screen_themes || [], show: Number(e.screen_show),
     room: e.room_items || null,
     tables: tables.map((t) => ({ id: String(t.id), name: t.name, shape: t.shape, seats: Number(t.seats), x: Number(t.x), y: Number(t.y) })),
     arrivals: arr, inn: Number(cnt.inn), total: Number(cnt.total),

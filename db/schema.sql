@@ -311,3 +311,6 @@ CREATE TABLE IF NOT EXISTS screen_pairs (
 CREATE UNIQUE INDEX IF NOT EXISTS screen_pairs_code_uq ON screen_pairs (event_id, code) WHERE code IS NOT NULL;
 CREATE INDEX IF NOT EXISTS screen_pairs_dev_idx ON screen_pairs (event_id, dev);
 ALTER TABLE guests ADD COLUMN IF NOT EXISTS checkin_dev text;
+
+-- A beléptető kivetítőn ennyi másodpercig látszik egy érkező (ha mások is várnak, rövidebb ideig).
+ALTER TABLE events ADD COLUMN IF NOT EXISTS screen_show integer NOT NULL DEFAULT 8 CHECK (screen_show BETWEEN 3 AND 60);

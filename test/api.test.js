@@ -372,6 +372,14 @@ async function step(name, fn) {
     assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { theme: 'neon<script>' })).status, 400);
     assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { theme: 'naplemente' })).status, 200);
     assert.equal((await anon('GET', `/api/screen/${tok}`)).data.theme, 'naplemente');
+    // meddig látszik egy érkező a beléptető kivetítőn: alapból 8 mp, 3–60 között állítható
+    assert.equal(s.data.show, 8);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { show: 2 })).status, 400);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { show: 61 })).status, 400);
+    assert.equal((await belep('PATCH', `/api/events/${E}/screen`, { show: 12 })).status, 403);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { show: 12 })).status, 200);
+    assert.equal((await anon('GET', `/api/screen/${tok}`)).data.show, 12);
+    assert.equal((await szerk('GET', `/api/events/${E}`)).data.screen.show, 12);
     assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { msgs: ['Ruhatár balra', '  ', 'Vacsora 20:00'], names: false })).status, 200);
     // friss beléptetés: megjelenik, de név nélkül, mert a nevek ki vannak kapcsolva
     const lili = pubReg.guests[0];
