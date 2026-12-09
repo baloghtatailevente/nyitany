@@ -18,6 +18,7 @@ Bálok és rendezvények jelentkezői, befizetései, ülésrendje és beléptet�
 - **E-mail**: automatikus visszaigazolás, és bál előtti levél mindenkinek a saját nevével, asztalával és QR-kódjával. Minden vendégnek menő levél (visszaigazolás, bál előtti levél, várólista, szavazólap) szövege eseményenként átírható a Beállítások *E-mail sablonok* fülén, beszúrható mezőkkel (pl. {név}, {asztal}) és élő előnézettel; az *Alapszöveg visszaállítása* gomb visszahozza a gyári szöveget.
 - **Excel export** mindenről, az ülésrend külön is exportálható.
 - **Kivetítő és üdvözlő tévé**: a bejárati tévén vagy kivetítőn egy linkkel, bejelentkezés nélkül. Három nézete van: az épp belépő vendég neve és asztala a terem rajzán; egész este futó üdvözlőkép óra és váltakozó üzenetek mellett, ahol belépéskor az üdvözlés helyére áttűnik az érkező neve és asztala; és a szavazás állása élőben.
+- **Tombola**: a felajánlott tombolatárgyak listája: mi az, ki hozta, és egy megjegyzés. Minden tárgy sorszámot kap, ami törléskor sem tolódik el. Sorsolás nincs, csak nyilvántartás. A felajánlók neve anonimizáláskor törlődik, a tárgyak megmaradnak.
 - **Szavazás**: kiírod a kérdést, és egy gombbal e-mailben kiküldöd a már bent lévő vendégeknek (vagy mindenkinek). A levélben lévő gombbal szavaznak, az eredmény élőben számolódik, és a kivetítőn is mutatható.
 - **Ruhatár**: a kabát fogasszáma a vendég QR-kódos belépőjéhez kötődik. Leadáskor és kiadáskor is a belépőt kell beolvasni, a rendszer pedig megmondja, melyik fogason van a kabát. A ruhatárosnak külön lapja és jogosultsága van.
 - **Várólista**: ha betelt az esemény vagy egy jegytípus, a jelentkezési oldalon fel lehet iratkozni a várólistára. A szervező egy gombbal veszi fel a várólistáról, ha felszabadul hely, és a vendég megkapja a QR-kódos belépőket.
@@ -140,6 +141,7 @@ A **segéd** csak azokon az eseményeken dolgozik, amelyekhez hozzárendelted, �
 | Ruhatár | fogasszám a belépőhöz, kabát kiadása |
 | Kivetítő | a tévé és kivetítő linkjei, üdvözlő üzenetek |
 | Szavazás | szavazás kiírása, kiküldése és eredménye |
+| Tombola | felajánlott tombolatárgyak: mi az és ki hozta |
 | E-mail | bál előtti levél kiküldése, elküldött levelek |
 | Napló | ki, mikor, mit csinált |
 

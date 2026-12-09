@@ -271,9 +271,45 @@ async function call(m, p, b) {
   await page.waitForSelector('#rtb >> text=Várakozó Vera');
   ok('várólista: felvétel jelentkezőnek, ha van hely');
 
+  // --- tombola: tárgyak felvétele (mi az, ki hozta), keresés, szerkesztés, törlés
+  await page.goto(`${BASE}/#esemeny-${eid}-tombola`); await page.reload();
+  await page.waitForSelector('.empty >> text=Még nincs tombolatárgy');
+  await page.fill('#tbw', 'Borválogatás, 3 palack');
+  await page.fill('#tbd', 'Szőlőhegy Pincészet');
+  await page.fill('#tbn', 'a pult mögött');
+  await page.press('#tbn', 'Enter');
+  await page.waitForSelector('.toast >> text=Felvéve: 1. Borválogatás');
+  assert.equal(await page.inputValue('#tbd'), 'Szőlőhegy Pincészet', 'a felajánló kitöltve marad');
+  assert.equal(await page.inputValue('#tbw'), '', 'a tárgy mező kiürül');
+  await page.fill('#tbw', 'Pezsgő');
+  await page.click('#tbf button[type=submit]');
+  await page.waitForSelector('.toast >> text=Felvéve: 2. Pezsgő');
+  await page.fill('#tbd', '');
+  await page.fill('#tbw', 'Wellness hétvége');
+  await page.click('#tbf button[type=submit]');
+  await page.waitForSelector('#tblist >> text=Wellness hétvége');
+  assert.equal(await page.locator('#tblist tbody tr').count(), 3);
+  assert.match(await page.textContent('#tbsum'), /3 tárgy, 1 felajánlótól/);
+  assert.match(await page.textContent('.railnav [data-id=tombola]'), /3/, 'a menüben a darabszám');
+  await page.screenshot({ path: `${SHOTS}/tombola.png`, fullPage: true });
+  await page.fill('#tq', 'szőlő');
+  assert.equal(await page.locator('#tblist tbody tr').count(), 2, 'keresés a felajánlóra is');
+  await page.fill('#tq', '');
+  await page.click('#tblist tr:has-text("Wellness") [data-act=tombedit]');
+  await page.fill('#tbed', 'Nagy Lili');
+  await page.click('[data-act=tombsave]');
+  await page.waitForSelector('#tblist tr:has-text("Wellness") >> text=Nagy Lili');
+  await page.click('#tblist tr:has-text("Pezsgő") [data-act=tombedit]');
+  await page.click('[data-act=tombdel]');
+  await page.click('[data-act=tombdel-ok]');
+  await page.waitForSelector('.toast >> text=Törölve');
+  assert.equal(await page.locator('#tblist tbody tr').count(), 2);
+  assert.match(await page.textContent('#tblist'), /3\./, 'a sorszámok nem tolódnak el');
+  ok('tombola: felvétel (mi az, ki hozta), keresés, szerkesztés, törlés');
+
   // --- mobilon a ruhatár és a kivetítő lap sem lóg ki
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const tab of ['ruhatar', 'kivetito', 'szavazas', 'fajl']) {
+  for (const tab of ['ruhatar', 'kivetito', 'szavazas', 'tombola', 'fajl']) {
     await page.goto(`${BASE}/#esemeny-${eid}-${tab}`); await page.reload();
     await page.waitForSelector('.colmain .wrap');
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

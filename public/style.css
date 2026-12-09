@@ -441,6 +441,9 @@ tbody tr:last-child td{border-bottom:0}
 /* ---------- szakaszok és beállítások ---------- */
 .sec{margin-top:40px;border-top:1px solid var(--ink);padding-top:12px}
 .sec:first-child{margin-top:0}
+.tbform{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1.2fr) auto;gap:12px;align-items:end}
+.tbtab td.n{width:1%;white-space:nowrap}
+@media (max-width:860px){.tbform{grid-template-columns:1fr}}
 .sech{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .sech h3{margin:0;color:var(--ink)}
 .sec>h3:first-child{margin-top:0;margin-bottom:14px;color:var(--ink)}

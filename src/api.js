@@ -21,8 +21,8 @@ const id = (v, name = 'azonosító') => int(v, name, { min: 1, max: 2147483647 }
  * Területek, amelyekhez egy segéd eseményenként hozzáférhet. Az adminisztrátor mindenhez hozzáfér,
  * a Beállítások lap pedig csak az övé.
  */
-const AREAS = ['attekintes', 'jel', 'fiz', 'ules', 'belep', 'ruhatar', 'kivetito', 'szavazas', 'email', 'naplo'];
-const AREA_NAMES = { attekintes: 'áttekintés', jel: 'jelentkezések', fiz: 'befizetések', ules: 'ülésrend', belep: 'beléptetés', ruhatar: 'ruhatár', kivetito: 'kivetítő', szavazas: 'szavazás', email: 'e-mail', naplo: 'napló' };
+const AREAS = ['attekintes', 'jel', 'fiz', 'ules', 'belep', 'ruhatar', 'kivetito', 'szavazas', 'tombola', 'email', 'naplo'];
+const AREA_NAMES = { attekintes: 'áttekintés', jel: 'jelentkezések', fiz: 'befizetések', ules: 'ülésrend', belep: 'beléptetés', ruhatar: 'ruhatár', kivetito: 'kivetítő', szavazas: 'szavazás', tombola: 'tombola', email: 'e-mail', naplo: 'napló' };
 const cleanPerms = (v) => (Array.isArray(v) ? AREAS.filter((a) => v.includes(a)) : []);
 // a régi level oszlop is kitöltve marad (a NOT NULL és a CHECK miatt)
 const levelFor = (perms) => (perms.length === 1 && perms[0] === 'belep' ? 'belep' : 'szerk');
@@ -43,7 +43,7 @@ async function need(user, eventId, kind) {
   return acc;
 }
 async function eventOf(table, rowId) {
-  const allowed = { ticket_types: 1, seat_tables: 1, registrations: 1, guests: 1, polls: 1, event_files: 1, file_folders: 1, waitlist: 1 };
+  const allowed = { tombola_items: 1, ticket_types: 1, seat_tables: 1, registrations: 1, guests: 1, polls: 1, event_files: 1, file_folders: 1, waitlist: 1 };
   if (!allowed[table]) throw new Error('bad table');
   const r = await db.one(`SELECT event_id FROM ${table} WHERE id=$1`, [rowId]);
   if (!r) throw notFound('elem');
@@ -169,8 +169,8 @@ R('GET', '/api/events', 'user', async (ctx) => {
 });
 
 /** Eseményenként kikapcsolható funkciók. */
-const FEATURES = ['ruhatar', 'kivetito', 'szavazas', 'fajl', 'szek'];
-const FEATURE_NAMES = { ruhatar: 'Ruhatár', kivetito: 'Kivetítő', szavazas: 'Szavazás', fajl: 'Fájltár', szek: 'Székre ültetés' };
+const FEATURES = ['ruhatar', 'kivetito', 'szavazas', 'tombola', 'fajl', 'szek'];
+const FEATURE_NAMES = { ruhatar: 'Ruhatár', kivetito: 'Kivetítő', szavazas: 'Szavazás', tombola: 'Tombola', fajl: 'Fájltár', szek: 'Székre ültetés' };
 /** Székre ültetés: kikapcsolva a széket sehol nem mutatjuk (a háttérben megmarad, visszakapcsoláskor újra látszik). */
 const seatsOn = (e) => !(e.features_off || []).includes('szek');
 
@@ -285,6 +285,7 @@ async function bundle(eid, acc) {
   ]);
   // a vendégek megadott adatai (e-mail, telefon, válaszok) csak annak járnak, aki a jelentkezésekkel vagy levelekkel dolgozik
   const personal = can('jel', 'fiz', 'email');
+  const tombola = can('tombola') ? await db.q('SELECT * FROM tombola_items WHERE event_id=$1 ORDER BY no', [eid]) : [];
   const pairs = can('kivetito') ? await db.q('SELECT * FROM screen_pairs WHERE event_id=$1 AND dev IS NOT NULL ORDER BY paired_at', [eid]) : [];
   return {
     id: String(e.id), name: e.name, slug: e.slug, date: isoDate(e.event_date), time: e.event_time, venue: e.venue, cap: e.capacity,
@@ -293,6 +294,7 @@ async function bundle(eid, acc) {
     screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme, themes: e.screen_themes || [], show: Number(e.screen_show), pairs: pairs.map(pairOut) } : null,
     files: files.files, folders: files.folders, fused: files.used, fpeople: files.people,
     polls,
+    tombola: can('tombola') ? tombola.map(tombolaOut) : null,
     open: e.is_open, waitOn: e.waitlist_on, anon: e.anonymized, off: e.features_off || [],
     // várólista: a jelentkezések kezelője látja (a vendégek adataival együtt)
     wait: wait.map((w) => ({ id: String(w.id), n: w.name, email: w.email, a: w.answers || {}, c: w.tickets || {}, ppl: Number(w.people), st: w.status, rid: w.reg_id ? String(w.reg_id) : null, t: ms(w.created_at), doneT: ms(w.done_at), by: w.done_by })), lvl: acc.lvl, perms: acc.perms, smtp: mail.smtpConfigured(),
@@ -1001,6 +1003,11 @@ async function anonymize(eid, who) {
     }
     await t.run('DELETE FROM emails_sent WHERE event_id=$1', [eid]);
     await t.run('DELETE FROM waitlist WHERE event_id=$1', [eid]);
+    // a tombola felajánlóinak neve a naplóból is eltűnik
+    for (const d of await t.q(`SELECT DISTINCT donor FROM tombola_items WHERE event_id=$1 AND donor <> ''`, [eid])) {
+      await t.run('UPDATE audit_log SET text=replace(text, $2, $3) WHERE event_id=$1', [eid, `(${d.donor})`, '(felajánló)']);
+    }
+    await t.run(`UPDATE tombola_items SET donor='' WHERE event_id=$1`, [eid]);
     await t.run(`UPDATE poll_ballots SET email='' WHERE poll_id IN (SELECT id FROM polls WHERE event_id=$1)`, [eid]);
     await t.run('UPDATE events SET anonymized=true, is_open=false WHERE id=$1', [eid]);
     await log(t, eid, who, 'Személyes adatok anonimizálva');
@@ -1246,6 +1253,47 @@ R('GET', '/api/screen/:token', 'public', async (ctx) => {
     pair: pair ? { sid: pair.id, code: pair.code, by: pair.dev ? pair.dev_name : null } : null,
     now: Date.now(),
   };
+});
+
+// ---------------------------------------------------------------- tombola
+// Csak nyilvántartás: mit ajánlottak fel, és ki hozta. A sorszám eseményenként folyamatos, törléskor sem lép vissza.
+const tombolaOut = (t) => ({ id: String(t.id), no: Number(t.no), what: t.what, who: t.donor, note: t.note, by: t.created_by, t: ms(t.created_at) });
+function tombolaInput(b) {
+  return {
+    what: str(b.what, 'mi az', { min: 1, max: 200 }),
+    donor: str(b.who ?? '', 'ki hozta', { max: 200 }),
+    note: str(b.note ?? '', 'megjegyzés', { max: 500 }),
+  };
+}
+R('POST', '/api/events/:eid/tombola', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'tombola');
+  const o = tombolaInput(ctx.body);
+  const t = await db.tx(async (tx) => {
+    // eseményenkénti számláló: két egyszerre felvett tárgy sem kap egyforma sorszámot, és törlés után sem lép vissza
+    const n = await tx.one('UPDATE events SET tombola_seq = tombola_seq + 1 WHERE id=$1 RETURNING tombola_seq AS no', [eid]);
+    const row = await tx.one('INSERT INTO tombola_items (event_id, no, what, donor, note, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', [eid, n.no, o.what, o.donor, o.note, ctx.user.name]);
+    await log(tx, eid, ctx.user.name, `Tombolatárgy felvéve: ${row.no}. ${o.what}${o.donor ? ` (${o.donor})` : ''}`);
+    return row;
+  });
+  return tombolaOut(t);
+});
+R('PUT', '/api/tombola/:tid', 'user', async (ctx) => {
+  const tid = id(ctx.params.tid);
+  const eid = await eventOf('tombola_items', tid);
+  await need(ctx.user, eid, 'tombola');
+  const o = tombolaInput(ctx.body);
+  const t = await db.one('UPDATE tombola_items SET what=$2, donor=$3, note=$4 WHERE id=$1 RETURNING *', [tid, o.what, o.donor, o.note]);
+  await log(db, eid, ctx.user.name, `Tombolatárgy módosítva: ${t.no}. ${t.what}`);
+  return tombolaOut(t);
+});
+R('DELETE', '/api/tombola/:tid', 'user', async (ctx) => {
+  const tid = id(ctx.params.tid);
+  const eid = await eventOf('tombola_items', tid);
+  await need(ctx.user, eid, 'tombola');
+  const t = await db.one('DELETE FROM tombola_items WHERE id=$1 RETURNING *', [tid]);
+  await log(db, eid, ctx.user.name, `Tombolatárgy törölve: ${t.no}. ${t.what}`);
+  return { ok: true };
 });
 
 // ---------------------------------------------------------------- szavazás

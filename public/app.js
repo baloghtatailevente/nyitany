@@ -20,7 +20,7 @@ const LOGO = '<i aria-hidden="true"></i>';
 const VMETA = document.querySelector('meta[name="app-version"]');
 const VER = { label: VMETA ? VMETA.content : '', build: VMETA ? VMETA.dataset.build : '', fresh: null };
 const VARS = ['név', 'esemény', 'dátum', 'helyszín', 'asztal', 'jegyek', 'fizetendő', 'befizetve', 'hátralék', 'kód'];
-const TABS = [['attekintes', 'Áttekintés'], ['jel', 'Jelentkezések'], ['ules', 'Ülésrend'], ['belep', 'Beléptetés'], ['ruhatar', 'Ruhatár'], ['kivetito', 'Kivetítő'], ['szavazas', 'Szavazás'], ['fajl', 'Fájltár'], ['email', 'E-mail'], ['naplo', 'Napló'], ['beall', 'Beállítások']];
+const TABS = [['attekintes', 'Áttekintés'], ['jel', 'Jelentkezések'], ['ules', 'Ülésrend'], ['belep', 'Beléptetés'], ['ruhatar', 'Ruhatár'], ['kivetito', 'Kivetítő'], ['szavazas', 'Szavazás'], ['tombola', 'Tombola'], ['fajl', 'Fájltár'], ['email', 'E-mail'], ['naplo', 'Napló'], ['beall', 'Beállítások']];
 const sv = (d) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const IC = {
   events: sv('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/>'),
@@ -50,7 +50,7 @@ new MutationObserver(() => {
 }).observe(document, { childList: true, subtree: true });
 
 // ------------------------------------------------------------------ állapot
-const S = { mt: 'confirm', fdir: null, fview: (() => { try { return localStorage.getItem('ny.fview') || 'grid'; } catch (_) { return 'grid'; } })(), pv: null, stab: 'alap', kq: '', ckg: null, pd: null, upl: null, me: null, smtp: true, offline: false, syncing: false, pend: 0, list: [], users: [], view: 'events', evId: null, tab: 'attekintes', pick: new Set(), seatMode: 'graf', rf: 'mind', q: '', cq: '', sq: '', sel: null, selTable: null, tpl: 'pre', mp: null, m: null, mw: false, draft: null, scan: null, cam: null, camErr: null, camOff: false, loading: false, rEdit: false, rItems: null, rVer: 0, rSel: null, rTool: 'sel', rHist: [], rFut: [], rStat: '', rSnap: (() => { try { return localStorage.getItem('nyitany.snap') !== '0'; } catch (_) { return true; } })() };
+const S = { tq: '', tbd: null, mt: 'confirm', fdir: null, fview: (() => { try { return localStorage.getItem('ny.fview') || 'grid'; } catch (_) { return 'grid'; } })(), pv: null, stab: 'alap', kq: '', ckg: null, pd: null, upl: null, me: null, smtp: true, offline: false, syncing: false, pend: 0, list: [], users: [], view: 'events', evId: null, tab: 'attekintes', pick: new Set(), seatMode: 'graf', rf: 'mind', q: '', cq: '', sq: '', sel: null, selTable: null, tpl: 'pre', mp: null, m: null, mw: false, draft: null, scan: null, cam: null, camErr: null, camOff: false, loading: false, rEdit: false, rItems: null, rVer: 0, rSel: null, rTool: 'sel', rHist: [], rFut: [], rStat: '', rSnap: (() => { try { return localStorage.getItem('nyitany.snap') !== '0'; } catch (_) { return true; } })() };
 let EV = null;
 // Telefonon a listás ülésrend a használható alapértelmezés: a grafikus terem 780 px széles.
 const narrow = () => window.matchMedia && window.matchMedia('(max-width:767px)').matches;
@@ -142,6 +142,7 @@ const AREAS = [
   ['ruhatar', 'Ruhatár', 'fogasszám a belépőhöz, kabát kiadása'],
   ['kivetito', 'Kivetítő', 'tévé és kivetítő linkjei, üdvözlő üzenetek'],
   ['szavazas', 'Szavazás', 'szavazás kiírása, kiküldése és eredménye'],
+  ['tombola', 'Tombola', 'felajánlott tombolatárgyak: mi az és ki hozta'],
   ['email', 'E-mail', 'bál előtti levél kiküldése, elküldött levelek'],
   ['naplo', 'Napló', 'ki, mikor, mit csinált'],
 ];
@@ -201,6 +202,7 @@ function rail() {
     if (coats) cnt.ruhatar = [coats, false];
     const openPolls = (e.polls || []).filter((p) => p.status === 'open').length;
     if (openPolls) cnt.szavazas = [openPolls, false];
+    if (e.tombola && e.tombola.length) cnt.tombola = [e.tombola.length, false];
     if (e.files && e.files.length) cnt.fajl = [e.files.length, false];
   }
   const c = (k) => (cnt[k] ? `<span class="cnt ${cnt[k][1] ? 'hot' : ''}">${cnt[k][0]}</span>` : '');
@@ -259,7 +261,7 @@ ${S.list.length ? `${feat}${rest.length ? `<p class="evsl">Később</p><div clas
 // A Jelentkezések lap a befizetést rögzítőnek is kell; a Beállítások csak az adminé.
 // A fájltárat mindenki látja, aki az eseményhez hozzá van rendelve.
 // A Beállításokban kikapcsolt funkciók (e.off) lapja senkinek nem jelenik meg.
-const FEATS = [['ruhatar', 'Ruhatár', 'kabátok fogasszámmal, a belépő QR-kódjával'], ['kivetito', 'Kivetítő', 'üdvözlő tévé, érkezők, szavazás állása'], ['szavazas', 'Szavazás', 'e-mailes szavazás a vendégeknek'], ['fajl', 'Fájltár', 'közös fájlok a szervezőknek'], ['szek', 'Székre ültetés', 'az asztalon belül konkrét szék minden vendégnek; a beléptetésnél és a kivetítőn is látszik']];
+const FEATS = [['ruhatar', 'Ruhatár', 'kabátok fogasszámmal, a belépő QR-kódjával'], ['kivetito', 'Kivetítő', 'üdvözlő tévé, érkezők, szavazás állása'], ['szavazas', 'Szavazás', 'e-mailes szavazás a vendégeknek'], ['tombola', 'Tombola', 'a felajánlott tárgyak listája: mi az és ki hozta'], ['fajl', 'Fájltár', 'közös fájlok a szervezőknek'], ['szek', 'Székre ültetés', 'az asztalon belül konkrét szék minden vendégnek; a beléptetésnél és a kivetítőn is látszik']];
 const featOn = (e, k) => !(e.off || []).includes(k);
 /** Székre ültetés bekapcsolva? Kikapcsolva a székek sehol nem látszanak, az ülésrend csak asztalokkal megy. */
 const seatsOn = (e) => featOn(e, 'szek');
@@ -270,7 +272,7 @@ function eventV() {
   const e = ev(), T = tabsFor(e);
   if (!T.length) return `<section class="wrap pad"><div class="empty">Ehhez az eseményhez jelenleg nincs hozzáférésed. Szólj az adminisztrátornak.</div></section>`;
   if (!T.some((t) => t[0] === S.tab)) S.tab = T[0][0];
-  const V = { attekintes: overV, jel: regsV, ules: seatV, belep: checkV, ruhatar: cloakV, kivetito: screenV, szavazas: pollV, fajl: filesV, email: mailV, naplo: logV, beall: setV };
+  const V = { attekintes: overV, jel: regsV, ules: seatV, belep: checkV, ruhatar: cloakV, kivetito: screenV, szavazas: pollV, tombola: tombolaV, fajl: filesV, email: mailV, naplo: logV, beall: setV };
   const lab = (TABS.find((t) => t[0] === S.tab) || ['', ''])[1];
   const smtpNote = e.smtp || (S.tab !== 'email' && S.tab !== 'jel') ? '' : '<p class="notice">Az e-mail küldés nincs beállítva a szerveren (SMTP), ezért a levelek nem mennek ki a vendégeknek. A beállítást a README írja le.</p>';
   return `<header class="ctx"><div class="ctxt"><h1>${h(e.name)}</h1><p class="sub"><b>${lab}</b> · ${dd(e.date)}${e.time ? ', ' + h(e.time) : ''} · ${h(e.venue)}</p></div>
@@ -1165,6 +1167,54 @@ function mailTplV(e) {
 }
 function logV(e) { return `<p class="sub" style="margin-bottom:12px">Minden változtatás ide kerül: ki, mikor, mit csinált. Törölni nem lehet.</p><div class="scroll"><table class="stack"><thead><tr><th>Időpont</th><th>Ki</th><th>Mi történt</th></tr></thead><tbody>${e.log.map((l) => `<tr><td class="nw">${tm(l.t)}</td><td class="nw">${h(l.u)}</td><td>${h(l.x)}</td></tr>`).join('')}</tbody></table></div>`; }
 
+// --- tombola: a felajánlott tárgyak nyilvántartása (sorsolás nincs)
+function tombolaRows(e) {
+  const L = e.tombola || [], q = plain(S.tq.trim());
+  const R = q ? L.filter((t) => plain(`${t.no} ${t.what} ${t.who} ${t.note}`).includes(q)) : L;
+  if (!L.length) return '<div class="empty">Még nincs tombolatárgy. Vedd fel az elsőt fent: mi az, és ki hozta.</div>';
+  if (!R.length) return '<p class="sub" style="padding:12px 0">Nincs ilyen tárgy vagy felajánló.</p>';
+  return `<div class="scroll"><table class="stack tbtab"><thead><tr><th class="n">Sorszám</th><th>Mi az</th><th>Ki hozta</th><th>Megjegyzés</th><th></th></tr></thead><tbody>${R.map((t) => `<tr><td class="n mono" data-l="Sorszám">${t.no}.</td><td data-l="Mi az"><b>${h(t.what)}</b></td><td data-l="Ki hozta">${t.who ? h(t.who) : '<span class="sub">nincs megadva</span>'}</td><td data-l="Megjegyzés">${h(t.note)}</td><td class="nw"><button class="link" data-act="tombedit" data-id="${t.id}">Szerkesztés</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+function tombolaSum(e) {
+  const L = e.tombola || [], donors = new Set(L.map((t) => plain(t.who.trim())).filter(Boolean)).size;
+  return `${L.length} tárgy${donors ? `, ${donors} felajánlótól` : ''}`;
+}
+function tombolaV(e) {
+  if (!e.tombola) return '<div class="empty">Ehhez nincs hozzáférésed.</div>';
+  // a „Ki hozta?” mezőhöz javaslat: a korábbi felajánlók és a vendégek neve
+  const names = [...new Set([...e.tombola.map((t) => t.who), ...e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests.map((g) => g.n))].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'hu'));
+  return `${e.anon ? '' : `<div class="sec"><h3>Új tombolatárgy</h3><form id="tbf" class="tbform" autocomplete="off">
+<label><span>Mi az?</span><input id="tbw" maxlength="200" placeholder="például Borválogatás, 3 palack" required></label>
+<label><span>Ki hozta?</span><input id="tbd" maxlength="200" list="tbnames" placeholder="név vagy cég"></label>
+<label><span>Megjegyzés (nem kötelező)</span><input id="tbn" maxlength="500" placeholder="például értéke, hol van"></label>
+<button class="btn" type="submit">Felvétel</button></form>
+<datalist id="tbnames">${names.map((n) => `<option value="${h(n)}">`).join('')}</datalist>
+<p class="sub" style="margin-top:8px">Felvétel után a „Ki hozta?” kitöltve marad, így ugyanannak a felajánlónak a következő tárgya gyorsan felvehető.</p></div>`}
+<div class="sec" style="margin-top:24px"><div class="sech"><h3>Tombolatárgyak</h3><span class="sub" id="tbsum">${tombolaSum(e)}</span></div>
+${e.tombola.length ? `<label style="margin-bottom:10px;max-width:420px"><span>Keresés</span><input id="tq" type="search" placeholder="Tárgy, felajánló vagy sorszám" value="${h(S.tq)}"></label>` : ''}
+<div id="tblist">${tombolaRows(e)}</div></div>`;
+}
+function tbFormV() {
+  const d = S.tbd;
+  return `<h2>${d.no}. tombolatárgy</h2>
+<div class="fg" style="margin-top:14px"><label style="grid-column:1/-1"><span>Mi az?</span><input id="tbew" maxlength="200" value="${h(d.what)}"></label>
+<label style="grid-column:1/-1"><span>Ki hozta?</span><input id="tbed" maxlength="200" list="tbnames" value="${h(d.who)}"></label>
+<label style="grid-column:1/-1"><span>Megjegyzés</span><input id="tben" maxlength="500" value="${h(d.note)}"></label></div>
+<p class="sub" style="margin-top:8px">Felvette: ${h(d.by)}, ${tm(d.t)}</p>
+<p class="err" id="tberr" hidden></p>
+<div class="mf"><button class="danger l" data-act="tombdel">Törlés</button><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="tombsave">Mentés</button></div>`;
+}
+async function tbAdd() {
+  const w = $('#tbw'), d = $('#tbd'), n = $('#tbn');
+  if (!w.value.trim()) { w.focus(); return toast('Írd be, mi a tárgy.'); }
+  const r = await api('POST', `/api/events/${ev().id}/tombola`, { what: w.value, who: d.value, note: n.value });
+  const who = d.value;
+  await loadEv(); render();
+  // a felajánló kitöltve marad: gyakran ugyanaz több tárgyat hoz
+  const d2 = $('#tbd'), w2 = $('#tbw'); if (d2) d2.value = who; if (w2) w2.focus();
+  toast(`Felvéve: ${r.no}. ${r.what}`);
+}
+
 // --- ruhatár
 const allGuests = (e) => e.regs.flatMap((r) => r.guests.map((g) => ({ g, r })));
 /** A legkisebb szabad fogasszám (a kézzel adott, nem szám jellegű számokat kihagyja). */
@@ -1666,6 +1716,7 @@ function doExport(only) {
 
 // ------------------------------------------------------------------ események kezelése
 document.addEventListener('submit', async (x) => {
+  if (x.target.id === 'tbf') { x.preventDefault(); const b = x.target.querySelector('button[type=submit]'); if (b.disabled) return; b.disabled = true; try { await tbAdd(); } catch (err) { toast(err.message); } finally { b.disabled = false; } return; }
   if (x.target.id !== 'lf') return;
   x.preventDefault();
   try {
@@ -1822,6 +1873,14 @@ async function onAct(a, id, b, x) {
     case 'scrthdel-ok': await api('DELETE', `/api/events/${e.id}/screen/themes/${S.thd.id}`); closeM(); S.thd = null; toast('Színkombó törölve'); return refresh();
     case 'scrping': await api('POST', `/api/events/${e.id}/screen/ping`); toast('Próbaüdvözlés elküldve: pár másodpercen belül megjelenik a kivetítőkön'); return;
     // --- szavazás
+    case 'tombedit': { const t = (e.tombola || []).find((x) => x.id === id); if (!t) return; S.tbd = { ...t }; modal(tbFormV); $('#tbew')?.focus(); return; }
+    case 'tombsave': {
+      try { await api('PUT', `/api/tombola/${S.tbd.id}`, { what: $('#tbew').value, who: $('#tbed').value, note: $('#tben').value }); }
+      catch (err) { return formErr('tberr', err.message); }
+      closeM(); S.tbd = null; toast('Mentve'); return refresh();
+    }
+    case 'tombdel': modal(confirmV('Tombolatárgy törlése', `Biztosan törlöd: <b>${h(S.tbd.no)}. ${h(S.tbd.what)}</b>? A sorszáma nem kerül újra kiosztásra.`, 'tombdel-ok', 'Törlés')); return;
+    case 'tombdel-ok': await api('DELETE', `/api/tombola/${S.tbd.id}`); closeM(); S.tbd = null; toast('Törölve'); return refresh();
     case 'pnew': S.pd = { id: null, q: '', o: '', a: 'bent' }; modal(pollFormV); $('#pq')?.focus(); return;
     case 'pedit': { const p = e.polls.find((x) => x.id === id); S.pd = { id, q: p.q, o: p.opts.map((o) => o.label).join('\n'), a: p.audience }; modal(pollFormV); return; }
     case 'psave': {
@@ -2071,6 +2130,7 @@ document.addEventListener('input', (x) => {
   if (el.id === 'q') { S.q = el.value; const t = $('#rtb'); if (t) t.innerHTML = regRows(e); return; }
   if (el.id === 'pcode') { const v = el.value.replace(/\D/g, '').slice(0, 4); if (v !== el.value) el.value = v; if (v.length === 4) doPair(); return; }
   if (el.id === 'cq') { S.cq = el.value; $('#ckres').innerHTML = ckRows(e); return; }
+  if (el.id === 'tq') { S.tq = el.value; $('#tblist').innerHTML = tombolaRows(e); return; }
   if (el.id === 'kq') { S.kq = el.value; const l = $('#cklist'); l.innerHTML = cloakRows(e); l.nyLast = l.innerHTML; return; }
   if (el.id === 'sq') { S.sq = el.value; $('#uslist').innerHTML = unseatList(e); return; }
   if (el.dataset.d !== undefined && el.type !== 'checkbox' && el.tagName !== 'SELECT') return setD(el);

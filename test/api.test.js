@@ -87,7 +87,7 @@ async function step(name, fn) {
     assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { level: 'belep' })).status, 200);
     await szerk('POST', '/api/login', { email: 'bence@example.hu', password: 'bence-jelszo' });
     await belep('POST', '/api/login', { email: 'reka@example.hu', password: 'reka-jelszo1' });
-    const list = (await szerk('GET', '/api/events')).data; assert.equal(list.length, 1); assert.equal(list[0].lvl, 'staff'); assert.equal(list[0].perms.length, 10, 'mindenhez: a kivetítő, a szavazás és a ruhatár is');
+    const list = (await szerk('GET', '/api/events')).data; assert.equal(list.length, 1); assert.equal(list[0].lvl, 'staff'); assert.equal(list[0].perms.length, 11, 'mindenhez: a kivetítő, a szavazás, a ruhatár és a tombola is');
     assert.deepEqual((await belep('GET', '/api/events')).data[0].perms, ['belep']);
   });
   await step('jogosultságok: szerkesztő nem állít be, beléptető nem rögzít', async () => {
@@ -472,6 +472,32 @@ async function step(name, fn) {
     for (const c of [c1, c3]) assert.equal((await szerk('DELETE', `/api/events/${E}/screen/themes/${c}`)).status, 200);
     assert.equal((await szerk('PATCH', `/api/events/${E}/screen`, { theme: 'naplemente' })).status, 200);
   });
+  await step('tombola: tárgyak felvétele sorszámmal, ki hozta, jogosultság, szerkesztés, törlés', async () => {
+    assert.equal((await belep('GET', `/api/events/${E}`)).data.tombola, null, 'csak beléptetés: nem látja');
+    assert.equal((await belep('POST', `/api/events/${E}/tombola`, { what: 'Bor' })).status, 403);
+    assert.equal((await anon('POST', `/api/events/${E}/tombola`, { what: 'Bor' })).status, 401);
+    assert.equal((await szerk('POST', `/api/events/${E}/tombola`, { what: '  ', who: 'Valaki' })).status, 400, 'a tárgy kötelező');
+    assert.equal((await szerk('POST', `/api/events/${E}/tombola`, { what: 'x'.repeat(201) })).status, 400);
+    const a = await szerk('POST', `/api/events/${E}/tombola`, { what: 'Borválogatás', who: 'Szőlőhegy Pincészet Kft.', note: '3 palack' });
+    assert.equal(a.status, 200); assert.equal(a.data.no, 1); assert.equal(a.data.who, 'Szőlőhegy Pincészet Kft.');
+    const b = (await szerk('POST', `/api/events/${E}/tombola`, { what: 'Wellness hétvége' })).data;
+    assert.equal(b.no, 2); assert.equal(b.who, '', 'a felajánló nem kötelező');
+    // a sorszám törlés után sem lép vissza
+    assert.equal((await szerk('DELETE', `/api/tombola/${b.id}`)).status, 200);
+    const c = (await szerk('POST', `/api/events/${E}/tombola`, { what: 'Torta', who: 'Kovács Mária' })).data;
+    assert.equal(c.no, 3);
+    assert.equal((await szerk('PUT', `/api/tombola/${c.id}`, { what: 'Csokitorta', who: 'Kovács Mária', note: 'hűtőben' })).status, 200);
+    assert.equal((await belep('PUT', `/api/tombola/${c.id}`, { what: 'Semmi' })).status, 403);
+    assert.equal((await belep('DELETE', `/api/tombola/${c.id}`)).status, 403);
+    const L = (await admin('GET', `/api/events/${E}`)).data.tombola;
+    assert.deepEqual(L.map((t) => [t.no, t.what, t.who, t.note]), [[1, 'Borválogatás', 'Szőlőhegy Pincészet Kft.', '3 palack'], [3, 'Csokitorta', 'Kovács Mária', 'hűtőben']]);
+    assert.ok((await admin('GET', `/api/events/${E}`)).data.log.some((l) => /Tombolatárgy felvéve: 1\. Borválogatás/.test(l.x)), 'naplózva');
+    // kikapcsolható funkció
+    assert.equal((await admin('PATCH', `/api/events/${E}`, { featuresOff: ['tombola'] })).status, 200);
+    assert.deepEqual((await admin('GET', `/api/events/${E}`)).data.off, ['tombola']);
+    assert.equal((await admin('PATCH', `/api/events/${E}`, { featuresOff: [] })).status, 200);
+  });
+
   await step('szavazás: kiírás, kiküldés a bent lévőknek, szavazás a levélből, lezárás', async () => {
     assert.equal((await belep('POST', `/api/events/${E}/polls`, { question: 'X?', options: ['a', 'b'] })).status, 403);
     assert.equal((await szerk('POST', `/api/events/${E}/polls`, { question: 'Ki legyen a bálkirálynő?', options: ['Anna'] })).status, 400);
@@ -805,6 +831,8 @@ async function step(name, fn) {
     assert.equal(ev.sent.length, 0); assert.equal(ev.anon, true); assert.equal(ev.open, false);
     assert.ok(!ev.log.some((l) => /Nagy Anna|Kovács Lili/.test(l.x)), 'napló tisztítva');
     assert.ok(ev.regs.some((r) => r.payments.length), 'befizetések megmaradtak');
+    assert.ok(ev.tombola.length && ev.tombola.every((t) => t.who === ''), 'a tombola felajánlói törölve, a tárgyak megmaradtak');
+    assert.ok(!ev.log.some((l) => /Kovács Mária|Szőlőhegy/.test(l.x)), 'a felajánlók neve a naplóból is eltűnt');
     assert.equal((await anon('POST', '/api/public/szalagavato-bal-2026/register', { consent: true, guests: [] })).status, 400);
   });
   await step('jelszócsere és kijelentkezés', async () => {

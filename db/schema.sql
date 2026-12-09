@@ -314,3 +314,27 @@ ALTER TABLE guests ADD COLUMN IF NOT EXISTS checkin_dev text;
 
 -- A beléptető kivetítőn ennyi másodpercig látszik egy érkező (ha mások is várnak, rövidebb ideig).
 ALTER TABLE events ADD COLUMN IF NOT EXISTS screen_show integer NOT NULL DEFAULT 8 CHECK (screen_show BETWEEN 3 AND 60);
+
+-- Tombola: a felajánlott tárgyak listája (sorsolás nincs). no: eseményenkénti sorszám, törléskor sem lép vissza.
+-- donor: ki hozta (név vagy cég); anonimizáláskor törlődik.
+CREATE TABLE IF NOT EXISTS tombola_items (
+  id          serial PRIMARY KEY,
+  event_id    integer NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  no          integer NOT NULL,
+  what        text NOT NULL,
+  donor       text NOT NULL DEFAULT '',
+  note        text NOT NULL DEFAULT '',
+  created_by  text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (event_id, no)
+);
+-- A tombola következő sorszámához: a valaha kiadott legnagyobb (törléskor sem csökken).
+ALTER TABLE events ADD COLUMN IF NOT EXISTS tombola_seq integer NOT NULL DEFAULT 0;
+-- Új terület (tombola): aki eddig mindenhez hozzáfért, ehhez is megkapja egyszer.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_flags WHERE key = 'areas_v3') THEN
+    UPDATE event_staff SET perms = perms || ARRAY['tombola']
+      WHERE perms @> ARRAY['attekintes','jel','fiz','ules','belep','ruhatar','kivetito','szavazas','email','naplo'];
+    INSERT INTO schema_flags (key) VALUES ('areas_v3');
+  END IF;
+END $$;
