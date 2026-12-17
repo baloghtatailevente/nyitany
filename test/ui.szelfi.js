@@ -71,6 +71,11 @@ const SHOTS = process.env.SHOTS || '/tmp/shots';
   assert.equal(await booth.locator('text=Beállítások').count(), 0);
   await booth.waitForFunction(() => document.querySelector('#video').videoWidth > 0);
   await booth.screenshot({ path: `${SHOTS}/szelfi-kezdo.png` });
+  // a hangok tényleg szólnak, és nem torzítanak (hangszóró nélkül, számított hullámformán)
+  const peaks = await booth.evaluate(async () => { const o = {}; for (const n of ['tap', 'tick', 'last', 'shutter', 'done', 'cancel']) { const c = new OfflineAudioContext(1, 48000, 48000); window.NYBOOTH.soundOn(c, n, 'hangos'); o[n] = Math.max(...(await c.startRendering()).getChannelData(0).map(Math.abs)); } return o; });
+  for (const [n, v] of Object.entries(peaks)) assert.ok(v > 0.1 && v <= 1, `${n}: ${v}`);
+  // mikor szólal meg melyik hang
+  await booth.evaluate(() => { window.snd = []; const N = window.AudioContext.prototype, r = N.createOscillator; N.createOscillator = function () { window.snd.push(this.state); return r.call(this); }; });
   await booth.click('#idle');
   assert.equal(await booth.locator('.type').count(), 3);
   await booth.waitForTimeout(300);
@@ -83,6 +88,9 @@ const SHOTS = process.env.SHOTS || '/tmp/shots';
   await booth.waitForSelector('#qrCode img', { timeout: 30000 });
   await booth.waitForTimeout(400);
   await booth.screenshot({ path: `${SHOTS}/szelfi-kesz.png` });
+  const snd = await booth.evaluate(() => window.snd);
+  // 2 koppintás (választó kétszer) + 4 × 1 másodperc + 4 hangból álló dallam
+  assert.equal(snd.length, 10, snd.join()); assert.equal(snd.at(-1), 'running', 'a böngésző engedi a hangot');
   let e = await call('GET', '/api/events/' + eid);
   const dir = e.folders.find((f) => f.name === 'Szelfik');
   assert.equal(e.files.filter((f) => f.dir === dir.id && /^szelfi_\d{8}_\d{6}\.jpg$/.test(f.name)).length, 1);

@@ -843,6 +843,7 @@ async function step(name, fn) {
     assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { layout: 'constructor' })).status, 400);
     assert.deepEqual(p.data.cfg.types, ['single', 'grid4', 'strip'], 'alapból mindhárom típus választható');
     assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { types: [] })).status, 400);
+    assert.equal(p.data.cfg.sound, 'kozepes'); assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { sound: 'ordit' })).status, 400);
     assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { types: ['strip', 'nincs'] })).status, 200);
     const one = (await ping(boothTok)).data.cfg; assert.deepEqual([one.types, one.layout], [['strip'], 'strip'], 'a kikapcsolt alaptípus helyett a bekapcsolt');
     await szerk('PATCH', `/api/events/${E}/booth`, { types: ['single', 'grid4', 'strip'] });

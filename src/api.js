@@ -1686,12 +1686,13 @@ const BOOTH_ASSETS_MAX = 80 * 1024 * 1024;
 const BOOTH_FOLDER = 'Szelfik';
 const BOOTH_BY = 'Szelfi-automata';
 const BOOTH_LAYOUTS = { single: 1, grid4: 4, strip: 3 };
+const BOOTH_SOUND = ['ki', 'halk', 'kozepes', 'hangos'];
 const BOOTH_RES = ['1280x720', '1920x1080', '3840x2160'];
 const BOOTH_DEF = {
   // types: amiből a vendég választhat (egynél nincs választás); layout: az alapértelmezett típus
   types: ['single', 'grid4', 'strip'], layout: 'grid4', res: '1920x1080', countdown: 3, title: 'Készíts egy szelfit!', subtitle: 'Érintsd meg a képernyőt vagy nyomd meg a gombot',
   mirrorPreview: true, mirrorPhoto: false, showCancel: true, autoSave: true, saveSingles: false, showQr: true,
-  printEnabled: true, idleTimeout: 30, hideCursor: false, fullscreen: true,
+  printEnabled: true, idleTimeout: 30, sound: 'kozepes', hideCursor: false, fullscreen: true,
 };
 function boothCfg(e) {
   const c = { ...BOOTH_DEF, ...(e.booth_cfg || {}) };
@@ -1708,6 +1709,7 @@ function boothCfgInput(b) {
       if (!o[k].length) throw bad('Legalább egy képtípus maradjon bekapcsolva.');
     } else if (k === 'layout') { if (!Object.hasOwn(BOOTH_LAYOUTS, b[k])) throw bad('Ismeretlen elrendezés.'); o[k] = b[k]; }
     else if (k === 'res') { if (!BOOTH_RES.includes(b[k])) throw bad('Ismeretlen felbontás.'); o[k] = b[k]; }
+    else if (k === 'sound') { if (!BOOTH_SOUND.includes(b[k])) throw bad('Ismeretlen hangerő.'); o[k] = b[k]; }
     else if (k === 'countdown') o[k] = int(b[k], 'visszaszámlálás (1–10 másodperc)', { min: 1, max: 10 });
     else if (k === 'idleTimeout') o[k] = int(b[k], 'visszatérés ideje (5–600 másodperc)', { min: 5, max: 600 });
     else o[k] = str(b[k], k === 'title' ? 'cím' : 'alcím', { max: 200 });

@@ -147,5 +147,46 @@ window.NYBOOTH = (() => {
     ctx.beginPath(); ctx.moveTo(W, 0); ctx.lineTo(W, H); ctx.stroke();
     return out;
   }
-  return { SIZE, SHOTS, PAGE, NAMES, LAYOUTS, FONTS, EMOJIS, clone, uid, defaultPhotos, textEl, defaultDesign, fullDesigns, loadImg, loadAssets, renderDesign, compose };
+
+  // --- hangeffektek: a böngésző állítja elő, nincs hangfájl
+  const VOL = { ki: 0, halk: 0.25, kozepes: 0.6, hangos: 1 };
+  function tone(ctx, out, f, at, len, peak, type = 'sine') {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(peak, at + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+    o.connect(g); g.connect(out); o.start(at); o.stop(at + len + 0.02);
+  }
+  /** Rövid, szűrt zajlöket: a fényképezőgép zárjának kattanása. */
+  function click(ctx, out, at, len, freq, peak) {
+    const b = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * len), ctx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3;
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = b; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.8; g.gain.value = peak;
+    s.connect(f); f.connect(g); g.connect(out); s.start(at);
+  }
+  const SOUNDS = {
+    tap: (c, o, t) => tone(c, o, 660, t, 0.09, 0.3),
+    tick: (c, o, t) => tone(c, o, 880, t, 0.14, 0.5),
+    last: (c, o, t) => tone(c, o, 1320, t, 0.3, 0.5), // az utolsó másodperc magasabb: most mosolyogj
+    shutter: (c, o, t) => { click(c, o, t, 0.05, 3200, 0.9); click(c, o, t + 0.09, 0.08, 1800, 0.9); },
+    done: (c, o, t) => [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(c, o, f, t + i * 0.11, i === 3 ? 0.6 : 0.22, 0.35, 'triangle')),
+    cancel: (c, o, t) => { tone(c, o, 440, t, 0.14, 0.3); tone(c, o, 330, t + 0.12, 0.2, 0.3); },
+  };
+  /** Egy hang lejátszása a megadott AudioContexten (a tesztben OfflineAudioContexten). */
+  function soundOn(ctx, name, level, at = 0) {
+    const g = ctx.createGain(); g.gain.value = VOL[level] || 0; g.connect(ctx.destination);
+    SOUNDS[name](ctx, g, ctx.currentTime + at);
+  }
+  let actx = null;
+  /** Hang a hangszórón. A böngésző csak koppintás vagy billentyű után enged hangot; ha nem megy, csendben kimarad. */
+  function play(name, level, at) {
+    if (!VOL[level]) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!actx) actx = new AC();
+      if (actx.state !== 'running') actx.resume().catch(() => {});
+      soundOn(actx, name, level, at);
+    } catch (_) {}
+  }
+  return { soundOn, play, SIZE, SHOTS, PAGE, NAMES, LAYOUTS, FONTS, EMOJIS, clone, uid, defaultPhotos, textEl, defaultDesign, fullDesigns, loadImg, loadAssets, renderDesign, compose };
 })();

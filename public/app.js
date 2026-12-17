@@ -1220,6 +1220,7 @@ async function tbAdd() {
 // --- szelfi-automata
 const boothUrl = (e) => `${location.origin}/foto/${e.booth.token.slice(0, 5)}-${e.booth.token.slice(5)}`;
 const isLocal = (host) => /^(localhost|127\.|\[?::1)/.test(host);
+const B_SND = [['ki', 'Kikapcsolva'], ['halk', 'Halk'], ['kozepes', 'Közepes'], ['hangos', 'Hangos']];
 const B_RES = [['1280x720', '1280 × 720'], ['1920x1080', '1920 × 1080 (Full HD)'], ['3840x2160', '3840 × 2160 (4K, ha a kamera tudja)']];
 function boothDev(d) {
   const cams = [...new Set([...(d.cams || []), ...(d.cam ? [d.cam] : [])])];
@@ -1249,7 +1250,7 @@ ${b.token ? `<div class="sec" style="margin-top:28px"><h3>Fotós gépek</h3>${b.
 <div class="bprev"><canvas id="bprev" role="img" aria-label="A kép tervének előnézete"></canvas></div><div class="bform"><div class="btypes" role="group" aria-label="Választható képtípusok"><span>Ezek közül választhat a vendég</span>${B.LAYOUTS.map(([v, n]) => `<label class="ck"><input type="checkbox" data-f="bth.types" value="${v}" ${c.types.includes(v) ? 'checked' : ''}>${n}</label>`).join('')}<p class="sub">${c.types.length > 1 ? 'Koppintás után az automatán megjelenik a választó, a típusok előnézetével.' : 'Egy típusnál nincs választó, koppintásra rögtön indul a fotózás.'}</p></div>${c.types.length > 1 ? sel('layout', 'Előre kijelölt típus (ezt mutatja az előnézet)', B.LAYOUTS.filter((l) => c.types.includes(l[0]))) : ''}</div></div>
 <div class="sec"><h3>Képek és megosztás</h3><div class="bform">${ck('autoSave', 'Képek mentése a Fájltár Szelfik mappájába')}${ck('showQr', 'QR-kód a kész kép mellett', c.autoSave ? 'A vendég a telefonjával beolvassa, és letölti vagy továbbküldi a képét.' : 'Csak akkor jelenik meg, ha a képek mentése be van kapcsolva.')}${ck('saveSingles', 'Az egyes felvételek mentése külön is', 'Több tárhelyet foglal: egy fotózásból akár öt fájl lesz.')}
 <p class="sub">${b.count ? `Eddig ${b.count} kép készült.` : 'Még nem készült kép.'} Az esemény fájltárában ${used} foglalt.</p>${dir && featOn(e, 'fajl') ? `<div><button class="ghost sm" data-act="bthfiles" data-id="${dir.id}">Szelfik mappa megnyitása</button></div>` : ''}</div></div>
-<div class="sec"><h3>Fotózás</h3><div class="bform">${num('countdown', 'Visszaszámlálás (másodperc)', 1, 10)}${sel('res', 'Felbontás', B_RES)}${ck('showCancel', 'Mégse gomb fotózás közben')}${ck('mirrorPreview', 'Tükrözött előnézet (mint egy tükör)')}${ck('mirrorPhoto', 'A kész kép is legyen tükrözött')}</div></div>
+<div class="sec"><h3>Fotózás</h3><div class="bform">${num('countdown', 'Visszaszámlálás (másodperc)', 1, 10)}${sel('res', 'Felbontás', B_RES)}<div class="bdevr">${sel('sound', 'Hangeffektek', B_SND)}<button class="ghost" data-act="bthsnd" ${c.sound === 'ki' ? 'disabled' : ''}>Meghallgatás</button></div>${ck('showCancel', 'Mégse gomb fotózás közben')}${ck('mirrorPreview', 'Tükrözött előnézet (mint egy tükör)')}${ck('mirrorPhoto', 'A kész kép is legyen tükrözött')}</div></div>
 <div class="sec"><h3>Nyomtatás</h3><div class="bform">${ck('printEnabled', 'Nyomtatás gomb megjelenítése', 'A fotós gépre kötött nyomtatóra küldi, 10×15-ös lapra.')}${num('idleTimeout', 'Visszatérés a kezdőképernyőre (másodperc)', 5, 600)}</div></div>
 <div class="sec"><h3>Kezdőképernyő</h3><div class="bform">${txt('title', 'Cím')}${txt('subtitle', 'Alcím')}${ck('fullscreen', 'Teljes képernyő az első koppintásra')}${ck('hideCursor', 'Egérmutató elrejtése')}</div></div></div>`;
 }
@@ -1949,6 +1950,7 @@ async function onAct(a, id, b, x) {
     case 'bthcopy': try { await navigator.clipboard.writeText(boothUrl(e)); toast('Link kimásolva'); } catch (_) { toast('A másolás nem sikerült, jelöld ki a linket kézzel'); } return;
     case 'bthprint': await api('PATCH', `/api/events/${e.id}/booth/devices/${encodeURIComponent(id)}`, { print: true }); toast('Próbanyomtatás elküldve: pár másodpercen belül elindul az automatán, ha épp nem fotóznak'); return;
     case 'bthfiles': S.tab = 'fajl'; S.fdir = id || null; return render();
+    case 'bthsnd': ['tick', 'tick', 'last', 'shutter', 'done'].forEach((n, i) => window.NYBOOTH.play(n, e.booth.cfg.sound, [0, 0.6, 1.2, 1.8, 2.4][i])); return;
     case 'bthedit': return boothEdit(e);
     case 'tombedit': { const t = (e.tombola || []).find((x) => x.id === id); if (!t) return; S.tbd = { ...t }; modal(tbFormV); $('#tbew')?.focus(); return; }
     case 'tombsave': {

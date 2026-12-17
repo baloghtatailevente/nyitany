@@ -131,7 +131,7 @@ Az esemény *Fájltár* lapja úgy működik, mint egy Google Drive: mappák és
 1. Az esemény *Szelfi-automata* lapján hozd létre az automatalinket, és írd be a fotós gép böngészőjébe (Chrome vagy Edge ajánlott). Engedélyezd a kamerát. Bejelentkezni nem kell.
 2. A vendég a képernyőre koppint (vagy megnyomja a szóközt, az Entert vagy egy USB-s gombot), és kiválasztja, melyik típust szeretné: egy nagy kép, négyes kép vagy háromképes fotócsík. Visszaszámlálás után elkészül a kép, és megjelenik mellette a QR-kód.
 
-**Beállítások.** Minden az admin lapján állítható: mely típusokból választhat a vendég (ha csak egy van bekapcsolva, nincs választó), visszaszámlálás, kamera, felbontás, tükrözés, nyomtatás, QR-kód, feliratok. Az automatán nincs beállítás, így a vendégek nem tudják elállítani. A módosítás pár másodperc múlva, a kezdőképernyőn lép életbe. A kamera gépenként, a link megnyitása után választható ki.
+**Beállítások.** Minden az admin lapján állítható: mely típusokból választhat a vendég (ha csak egy van bekapcsolva, nincs választó), visszaszámlálás, kamera, felbontás, tükrözés, hangeffektek (visszaszámlálás, zárhang, kész kép), nyomtatás, QR-kód, feliratok. Az automatán nincs beállítás, így a vendégek nem tudják elállítani. A módosítás pár másodperc múlva, a kezdőképernyőn lép életbe. A kamera gépenként, a link megnyitása után választható ki.
 
 **Képek.** A fájltár *Szelfik* mappájába kerülnek, és beleszámítanak az esemény 500 MB-os keretébe. A mappát átnevezheted, áthelyezheted, és a hozzáférését is beállíthatod. Ha elmegy a hálózat, a fotózás megy tovább: a képek a fotós gépen várnak, és maguktól felkerülnek, a QR-kód viszont ilyenkor nem jelenik meg. Amíg az admin lap várakozó képet jelez, ne töröld a böngésző adatait a fotós gépen.
 

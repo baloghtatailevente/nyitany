@@ -270,7 +270,7 @@ async function countdown(n, my) {
   show(wrap);
   for (let i = n; i >= 1; i--) {
     if (my !== sessionId) return false;
-    el.textContent = i;
+    el.textContent = i; sound(i === 1 ? 'last' : 'tick');
     el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
     if (!(await wait(1000, my))) return false;
   }
@@ -286,15 +286,17 @@ function cancelSession() {
   sessionId++;
   ['#countWrap', '#shotInfo', '#cancelBtn', '#processing'].forEach((s) => hide($(s)));
   state = 'idle'; show($('#idle'));
-  toast('Fotózás leállítva');
+  toast('Fotózás leállítva'); sound('cancel');
   applyNext();
 }
 // --- típusválasztás: több bekapcsolt típusnál koppintás után a vendég választ, egynél rögtön indul a fotózás
+const sound = (n) => B.play(n, cfg().sound);
 const ready = () => !gone && !!D && !!stream && !!video.videoWidth;
 function begin() {
   if (state !== 'idle' || !ready()) return;
   const c = cfg();
   if (c.types.length < 2) { startSession(c.layout); return; }
+  sound('tap');
   state = 'choose'; hide($('#idle'));
   $('#types').replaceChildren(...c.types.map((l) => {
     const b = document.createElement('button'), pic = document.createElement('div'), t = document.createElement('b'), s = document.createElement('span');
@@ -328,7 +330,7 @@ async function startSession(layout) {
     const info = $('#shotInfo');
     if (n > 1) { info.textContent = `${i + 1}. kép / ${n}`; show(info); }
     if (!(await countdown(c.countdown, my))) return;
-    shots.push(grab()); flash();
+    shots.push(grab()); flash(); sound('shutter');
     if (!(await wait(i < n - 1 ? 1100 : 500, my))) return;
   }
   hide($('#cancelBtn')); hide($('#shotInfo')); show($('#processing'));
@@ -342,7 +344,7 @@ async function startSession(layout) {
   curOp = rnd('p');
   state = 'review';
   if (c.autoSave && c.showQr) qrWait(); else qrOff();
-  show($('#review'));
+  show($('#review')); sound('done');
   startReviewTimer(my);
   if (c.autoSave) saveShots(comp, shots, curOp, c);
 }
