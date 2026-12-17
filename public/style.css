@@ -860,3 +860,53 @@ a.ghost,a.btn{text-decoration:none}
 .thpt strong{font-size:clamp(22px,3vw,34px);letter-spacing:-.04em;line-height:1}
 .thpt span{border-left:4px solid;padding-left:8px;font-weight:600;font-size:14px;margin:0}
 @media(max-width:700px){.thform{grid-template-columns:minmax(0,1fr)}}
+
+/* ---------- szelfi-automata ---------- */
+.lk .burl{font-size:clamp(16px,1.6vw,21px);font-weight:600;padding:12px 14px}
+.bacts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.bform{display:grid;gap:12px;margin-top:4px}
+.bform .ck+.bcks{margin:-8px 0 2px 26px}
+.btypes{display:grid;gap:8px}
+.btypes>span{font-size:12px;font-weight:500;color:var(--mut)}
+.bprev{background:var(--soft);padding:16px;display:grid;place-items:center;margin-bottom:12px}
+.bprev canvas{display:block;max-width:100%;max-height:380px;box-shadow:0 0 0 1px var(--line2)}
+.ckr .who .warnline{color:var(--warn)}
+.bdevr{display:flex;gap:10px;align-items:end}
+.bdevr label{width:260px}
+@media (max-width:767px){.bdev{grid-template-columns:1fr}.bdevr label{flex:1;width:auto}}
+
+/* képtervező: teljes képernyős réteg */
+.bopen{overflow:hidden}
+#boothed{position:fixed;inset:0;z-index:55;background:var(--bg);display:flex;flex-direction:column}
+#boothed [hidden]{display:none}
+.bhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--ink)}
+.bhead .bsp{flex:1}
+.bmain{flex:1;min-height:0;display:grid;grid-template-columns:270px minmax(0,1fr) 300px}
+.bleft,.bprops{overflow:auto;padding:16px;display:flex;flex-direction:column;gap:20px}
+.bleft{border-right:1px solid var(--line)}
+.bprops{border-left:1px solid var(--line);gap:14px}
+.bs{display:flex;flex-direction:column;gap:8px}
+.bt{font-size:11.5px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--mut)}
+.bh{font-size:17px;font-weight:600}
+.bg2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.br{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.bf{display:flex;flex-direction:column;gap:6px;font-size:13.5px}
+.bf .val{margin:0;display:inline}
+.bf textarea{min-height:76px}
+#boothed label.ghost{cursor:pointer}
+#boothed label.ghost input{position:absolute;width:1px;height:1px;min-height:0;opacity:0;pointer-events:none}
+#boothed label.ghost:focus-within{outline:2px solid var(--red);outline-offset:2px}
+#boothed input[type=color]{width:52px;height:34px;padding:2px;flex:none}
+#boothed input[type=range]{padding:0;border:0;min-height:24px;box-shadow:none;accent-color:var(--ink)}
+.bemo{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
+.bemo button{font:22px/1 "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif;padding:6px 0;border:0;background:var(--soft);cursor:pointer}
+.bemo button:hover{background:var(--fl1)}
+.bstage{position:relative;background:light-dark(#dcdcde,#1a1a1c);min-height:0}
+.bstage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.bstage .bhint{position:absolute;left:8px;right:8px;bottom:8px;text-align:center;pointer-events:none}
+@media (max-width:900px){
+  .bmain{display:flex;flex-direction:column;overflow:auto}
+  .bstage{order:-1;flex:none;height:46dvh;position:sticky;top:0;z-index:1}
+  .bleft,.bprops{overflow:visible;flex:none;border:0}
+  .bprops{order:-1;border-bottom:1px solid var(--line)}
+}

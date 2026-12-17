@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Szelfi-automata</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  :root { --bg:#0e0e10; --fg:#fff; --accent:#ff5a5f; --muted:#a0a0a8; --panel:#1b1b20; --line:#2e2e36; --blue:#4f8cff; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; background:var(--bg); color:var(--fg);
+    font-family:system-ui,"Segoe UI",Roboto,sans-serif; overflow:hidden; user-select:none; -webkit-user-select:none; }
+  body.nocursor, body.nocursor * { cursor:none !important; }
+  #stage { position:fixed; inset:0; background:#000; }
+  #video { width:100%; height:100%; object-fit:cover; display:block; }
+  #video.mirror { transform:scaleX(-1); }
+
+  .overlay { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; pointer-events:none; }
+  .overlay.interactive { pointer-events:auto; }
+  .hidden { display:none !important; }
+  .shadow { text-shadow:0 4px 30px rgba(0,0,0,.75), 0 1px 3px rgba(0,0,0,.6); }
+
+  #idle { background:linear-gradient(to top, rgba(0,0,0,.65), rgba(0,0,0,0) 55%); justify-content:flex-end; padding-bottom:8vh; cursor:pointer; }
+  #idle h1 { font-size:clamp(44px,7vw,120px); font-weight:800; letter-spacing:-.02em; }
+  #idle p { font-size:clamp(20px,2.4vw,38px); margin-top:14px; opacity:.92; }
+  .pulse { animation:pulse 1.8s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { transform:scale(1); } 50% { transform:scale(1.04); } }
+
+  #choose { background:rgba(14,14,16,.9); gap:4vh; padding:4vh 3vw; }
+  #choose h2 { font-size:clamp(32px,4.4vw,72px); font-weight:800; letter-spacing:-.02em; }
+  #types { display:flex; gap:2.4vw; justify-content:center; align-items:stretch; max-width:100%; }
+  .type { font:inherit; color:#fff; background:#24242b; border:4px solid transparent; border-radius:20px; padding:2.4vh 1.6vw; width:min(29vw,440px); display:flex; flex-direction:column; align-items:center; gap:1.6vh; cursor:pointer; transition:transform .1s; }
+  .type:active { transform:scale(.97); }
+  .type:focus { outline:none; border-color:var(--accent); }
+  .type .pic { height:38vh; width:100%; display:grid; place-items:center; }
+  .type canvas { max-width:100%; max-height:38vh; display:block; border-radius:4px; }
+  .type b { font-size:clamp(20px,2.2vw,34px); }
+  .type span { color:var(--muted); font-size:clamp(15px,1.4vw,22px); }
+  @media (max-aspect-ratio:1/1) {
+    #types { flex-direction:column; gap:2vh; }
+    .type { display:grid; grid-template-columns:34vw 1fr; width:86vw; padding:1.4vh 3vw; column-gap:4vw; row-gap:0; text-align:left; }
+    .type .pic { height:17vh; grid-row:1 / 3; } .type canvas { max-height:17vh; }
+    .type b { align-self:end; font-size:clamp(20px,4.4vw,40px); } .type span { align-self:start; font-size:clamp(14px,2.8vw,26px); }
+  }
+
+  #count { font-size:min(48vh,38vw); font-weight:900; line-height:1; }
+  #count.pop { animation:pop .9s ease-out; }
+  @keyframes pop { 0% { transform:scale(1.6); opacity:0; } 25% { opacity:1; } 100% { transform:scale(.9); opacity:.85; } }
+  #shotInfo { position:fixed; top:4vh; left:0; right:0; text-align:center; font-size:clamp(22px,2.6vw,40px); font-weight:700; }
+
+  #flash { background:#fff; opacity:0; transition:opacity .45s ease-out; }
+  #flash.on { opacity:1; transition:none; }
+  #processing { background:rgba(14,14,16,.85); font-size:clamp(28px,3vw,48px); font-weight:700; }
+
+  #review { background:rgba(14,14,16,.94); gap:3vh; padding:3vh; }
+  .shown { display:flex; align-items:center; justify-content:center; gap:3vw; min-height:0; max-width:100%; }
+  .shown > img { max-width:86vw; max-height:68vh; min-width:0; border-radius:6px; box-shadow:0 20px 60px rgba(0,0,0,.6); }
+  .shown.withqr > img { max-width:62vw; }
+  #qrBox { width:clamp(200px,21vw,340px); flex:none; display:flex; flex-direction:column; gap:16px; align-items:center; }
+  #qrBox .code { width:100%; aspect-ratio:1; background:#fff; border-radius:12px; overflow:hidden; display:grid; place-items:center; }
+  #qrBox .code img { width:100%; height:100%; display:block; image-rendering:pixelated; }
+  #qrBox .code.wait { background:#24242b; }
+  #qrBox .spin { width:22%; aspect-ratio:1; border-radius:50%; border:5px solid rgba(255,255,255,.2); border-top-color:#fff; animation:spin 1s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  #qrBox p { font-size:clamp(16px,1.5vw,24px); line-height:1.35; }
+  @media (max-aspect-ratio:1/1) { .shown { flex-direction:column; } .shown.withqr > img { max-width:90vw; max-height:44vh; } #qrBox { width:min(40vw,26vh); } #qrBox p { white-space:nowrap; } }
+  #review .btns { display:flex; gap:24px; flex-wrap:wrap; justify-content:center; }
+  #review .timer { color:var(--muted); font-size:18px; }
+  button.big { font:inherit; font-size:clamp(22px,2.2vw,32px); font-weight:700; padding:20px 44px; border-radius:999px; border:none; cursor:pointer; background:#2a2a31; color:#fff; transition:transform .1s; }
+  button.big:active { transform:scale(.96); }
+  button.big.primary { background:var(--accent); }
+  button.big:disabled { opacity:.6; }
+
+  #error { background:var(--bg); gap:20px; padding:40px; }
+  #error h2 { font-size:36px; }
+  #error p { color:var(--muted); font-size:20px; max-width:760px; line-height:1.5; }
+
+  #cancelBtn { position:fixed; bottom:5vh; left:50%; transform:translateX(-50%); z-index:58;
+    font:inherit; font-size:clamp(20px,2vw,30px); font-weight:700; padding:16px 40px; border-radius:999px;
+    border:2px solid rgba(255,255,255,.7); background:rgba(0,0,0,.55); color:#fff; cursor:pointer; }
+
+  #toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,.85); padding:12px 22px; border-radius:999px; font-size:16px; z-index:70; transition:opacity .3s; pointer-events:none; }
+
+  #printArea { display:none; }
+  @media print {
+    html, body { background:#fff !important; overflow:visible; }
+    body > *:not(#printArea) { display:none !important; }
+    #printArea { display:block !important; width:100vw; height:100vh; }
+    #printArea img { width:100%; height:100%; object-fit:contain; display:block; }
+  }
+</style>
+<style id="pageStyle">@page { size:6in 4in; margin:0; }</style>
+</head>
+<body>
+<div id="stage"><video id="video" autoplay playsinline muted></video></div>
+
+<div id="idle" class="overlay interactive hidden">
+  <h1 id="idleTitle" class="shadow pulse"></h1>
+  <p id="idleSub" class="shadow"></p>
+</div>
+
+<div id="choose" class="overlay interactive hidden">
+  <h2>Melyiket szeretnéd?</h2>
+  <div id="types"></div>
+  <button id="chooseBack" class="big">Vissza</button>
+</div>
+
+<div id="shotInfo" class="shadow hidden"></div>
+<div id="countWrap" class="overlay hidden"><div id="count" class="shadow"></div></div>
+<div id="flash" class="overlay"></div>
+<div id="processing" class="overlay hidden">Pillanat…</div>
+
+<div id="review" class="overlay interactive hidden">
+  <div class="shown" id="shown">
+    <img id="reviewImg" alt="Az elkészült fotó">
+    <div id="qrBox" class="hidden"><div class="code" id="qrCode"></div><p id="qrText"></p></div>
+  </div>
+  <div class="btns">
+    <button id="printBtn" class="big">🖨️ Nyomtatás</button>
+    <button id="againBtn" class="big">↻ Újra</button>
+    <button id="doneBtn" class="big primary">✓ Kész</button>
+  </div>
+  <div class="timer" id="reviewTimer"></div>
+</div>
+
+<div id="error" class="overlay interactive hidden">
+  <h2 id="errorTitle"></h2>
+  <p id="errorText"></p>
+  <button class="big primary" id="retryBtn">Újrapróbálom</button>
+</div>
+
+<button id="cancelBtn" class="hidden">✕ Mégse</button>
+<div id="toast" style="opacity:0"></div>
+<div id="printArea"><img id="printImg" alt=""></div>
+<script src="/booth-core.js?v={{BUILD}}"></script>
+<script src="/booth.js?v={{BUILD}}"></script>
+</body>
+</html>

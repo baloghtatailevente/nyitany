@@ -113,6 +113,8 @@ function serveStatic(req, res, urlPath) {
   if (urlPath === '/' || urlPath === '/index.html') file = 'index.html';
   else if (/^\/j\/[^/]+\/?$/.test(urlPath)) file = 'j.html';
   else if (/^\/kivetito\/[^/]+\/?$/.test(urlPath)) file = 'screen.html';
+  else if (/^\/foto\/[^/]+\/?$/.test(urlPath)) file = 'booth.html';
+  else if (/^\/szelfi\/[^/]+\/?$/.test(urlPath)) file = 'selfie.html';
   else if (/^\/sz\/[^/]+\/?$/.test(urlPath)) file = 'vote.html';
   else file = urlPath.replace(/^\/+/, '');
   let full = path.normalize(path.join(PUBLIC_DIR, file));
@@ -167,12 +169,8 @@ async function handle(req, res) {
     }
     if (route.auth !== 'public' && !user) throw new HttpError(401, 'Jelentkezz be újra.');
     if (route.auth === 'admin' && user.role !== 'admin') throw new HttpError(403, 'Ehhez adminisztrátori jogosultság kell.');
-    let raw = null, body = {};
-    if (route.raw) raw = await readRaw(req, route.raw);
-    else if (req.method !== 'GET') body = await readBody(req);
-
     const ctx = {
-      req, res, params, body, raw, user, ip, query: url.searchParams,
+      req, res, params, body: {}, raw: null, user, ip, query: url.searchParams,
       limit: limiter(ip),
       startSession: async (userId) => {
         const t = crypto.randomBytes(32).toString('hex');
@@ -184,6 +182,9 @@ async function handle(req, res) {
         setCookie(res, '', 0);
       },
     };
+    if (route.pre) await route.pre(ctx);
+    if (route.raw) ctx.raw = await readRaw(req, route.raw);
+    else if (req.method !== 'GET') ctx.body = await readBody(req);
     const out = await route.handler(ctx);
     if (res.headersSent) return; // a végpont maga válaszolt (pl. fájlletöltés)
     send(res, 200, out === undefined ? { ok: true } : out);

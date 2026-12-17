@@ -338,3 +338,49 @@ DO $$ BEGIN
     INSERT INTO schema_flags (key) VALUES ('areas_v3');
   END IF;
 END $$;
+
+-- Szelfi-automata: titkos, kézzel is beírható link (booth_token), a beállítások és a képtervek. NULL: az alapértékek.
+-- booth_folder_id: a fájltár mappája, ahová a képek kerülnek („Szelfik”); ha törlik, a következő kép újat nyit.
+-- booth_owner_id: aki a linket létrehozta; az övé lesz a mappa, így ő is törölhet belőle.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS booth_token text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS booth_cfg jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE events ADD COLUMN IF NOT EXISTS booth_designs jsonb;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS booth_folder_id integer REFERENCES file_folders(id) ON DELETE SET NULL;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS booth_owner_id integer REFERENCES users(id) ON DELETE SET NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS events_booth_token_uq ON events (booth_token) WHERE booth_token IS NOT NULL;
+-- booth_op: az automata saját azonosítója a képhez, így az újraküldött feltöltés nem kerül be kétszer.
+-- share_token: a vendégnek mutatott QR-kód titkos kulcsa; a fájl törlésével a link is megszűnik.
+ALTER TABLE event_files ADD COLUMN IF NOT EXISTS booth_op text;
+ALTER TABLE event_files ADD COLUMN IF NOT EXISTS share_token text;
+CREATE UNIQUE INDEX IF NOT EXISTS event_files_booth_op_uq ON event_files (event_id, booth_op) WHERE booth_op IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS event_files_share_uq ON event_files (share_token) WHERE share_token IS NOT NULL;
+-- A képtervekhez feltöltött hátterek, logók (nem a fájltárban, mert a tervhez tartoznak).
+CREATE TABLE IF NOT EXISTS booth_assets (
+  event_id    integer NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  id          text NOT NULL,
+  mime        text NOT NULL,
+  data        bytea NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (event_id, id)
+);
+-- A linket megnyitó gépek: milyen kamerát látnak, melyiket használják (cam: az adminban választott, NULL: automatikus).
+CREATE TABLE IF NOT EXISTS booth_devices (
+  event_id    integer NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  id          text NOT NULL,
+  cams        jsonb NOT NULL DEFAULT '[]',
+  cam_now     text NOT NULL DEFAULT '',
+  cam         text,
+  pending     integer NOT NULL DEFAULT 0,
+  note        text NOT NULL DEFAULT '',
+  print_at    timestamptz,
+  seen_at     timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (event_id, id)
+);
+-- Új terület (szelfi): aki eddig mindenhez hozzáfért, ehhez is megkapja egyszer.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_flags WHERE key = 'areas_v4') THEN
+    UPDATE event_staff SET perms = perms || ARRAY['szelfi']
+      WHERE perms @> ARRAY['attekintes','jel','fiz','ules','belep','ruhatar','kivetito','szavazas','tombola','email','naplo'];
+    INSERT INTO schema_flags (key) VALUES ('areas_v4');
+  END IF;
+END $$;

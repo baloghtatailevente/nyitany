@@ -19,6 +19,7 @@ Bálok és rendezvények jelentkezői, befizetései, ülésrendje és beléptet�
 - **Excel export** mindenről, az ülésrend külön is exportálható.
 - **Kivetítő és üdvözlő tévé**: a bejárati tévén vagy kivetítőn egy linkkel, bejelentkezés nélkül. Három nézete van: az épp belépő vendég neve és asztala a terem rajzán; egész este futó üdvözlőkép óra és váltakozó üzenetek mellett, ahol belépéskor az üdvözlés helyére áttűnik az érkező neve és asztala; és a szavazás állása élőben.
 - **Tombola**: a felajánlott tombolatárgyak listája: mi az, ki hozta, és egy megjegyzés. Minden tárgy sorszámot kap, ami törléskor sem tolódik el. Sorsolás nincs, csak nyilvántartás. A felajánlók neve anonimizáláskor törlődik, a tárgyak megmaradnak.
+- **Szelfi-automata**: egy kamerás laptopból vagy tabletből egyetlen linkkel fotóautomata lesz. Minden beállítása és a kép terve (szövegek, matricák, logó, háttér) az adminban van. A képek az esemény fájltárának *Szelfik* mappájába kerülnek, a vendég pedig a képernyőn lévő QR-kóddal viszi el a sajátját.
 - **Szavazás**: kiírod a kérdést, és egy gombbal e-mailben kiküldöd a már bent lévő vendégeknek (vagy mindenkinek). A levélben lévő gombbal szavaznak, az eredmény élőben számolódik, és a kivetítőn is mutatható.
 - **Ruhatár**: a kabát fogasszáma a vendég QR-kódos belépőjéhez kötődik. Leadáskor és kiadáskor is a belépőt kell beolvasni, a rendszer pedig megmondja, melyik fogason van a kabát. A ruhatárosnak külön lapja és jogosultsága van.
 - **Várólista**: ha betelt az esemény vagy egy jegytípus, a jelentkezési oldalon fel lehet iratkozni a várólistára. A szervező egy gombbal veszi fel a várólistáról, ha felszabadul hely, és a vendég megkapja a QR-kódos belépőket.
@@ -125,6 +126,21 @@ Az esemény *Fájltár* lapja úgy működik, mint egy Google Drive: mappák és
 
 **Hozzáférés.** A fájltár gyökerében mindenki szerkesztő, aki az eseményhez hozzá van rendelve. Egy mappa alapból a szülőjét követi; a ⋯ menü *Hozzáférés* pontjában egyedi beállítás adható: mindenkinek az eseményen (nincs hozzáférés / megtekintő / szerkesztő), és ettől személyenként el lehet térni. A beállítás az almappákra is érvényes, de almappában legfeljebb annyi jog adható, amennyi a szülőben van. Az adminisztrátor és a mappa létrehozója mindig szerkesztő, és csak ők állíthatják a hozzáférést, illetve törölhetik a mappát (a teljes tartalmával). A *megtekintő* megnyithatja és letöltheti a fájlokat; a *szerkesztő* ezen felül feltölthet, mappát hozhat létre, átnevezhet és áthelyezhet. Fájlt a feltöltője, a mappa létrehozója és az adminisztrátor törölhet. Akinek nincs hozzáférése, az a mappát nem is látja. A fájlok az adatbázisban vannak, így a `pg_dump` mentés ezeket is tartalmazza. Az esemény anonimizálása a fájlokat nem törli, az esemény törlése igen.
 
+## Szelfi-automata
+
+1. Az esemény *Szelfi-automata* lapján hozd létre az automatalinket, és írd be a fotós gép böngészőjébe (Chrome vagy Edge ajánlott). Engedélyezd a kamerát. Bejelentkezni nem kell.
+2. A vendég a képernyőre koppint (vagy megnyomja a szóközt, az Entert vagy egy USB-s gombot), és kiválasztja, melyik típust szeretné: egy nagy kép, négyes kép vagy háromképes fotócsík. Visszaszámlálás után elkészül a kép, és megjelenik mellette a QR-kód.
+
+**Beállítások.** Minden az admin lapján állítható: mely típusokból választhat a vendég (ha csak egy van bekapcsolva, nincs választó), visszaszámlálás, kamera, felbontás, tükrözés, nyomtatás, QR-kód, feliratok. Az automatán nincs beállítás, így a vendégek nem tudják elállítani. A módosítás pár másodperc múlva, a kezdőképernyőn lép életbe. A kamera gépenként, a link megnyitása után választható ki.
+
+**Képek.** A fájltár *Szelfik* mappájába kerülnek, és beleszámítanak az esemény 500 MB-os keretébe. A mappát átnevezheted, áthelyezheted, és a hozzáférését is beállíthatod. Ha elmegy a hálózat, a fotózás megy tovább: a képek a fotós gépen várnak, és maguktól felkerülnek, a QR-kód viszont ilyenkor nem jelenik meg. Amíg az admin lap várakozó képet jelez, ne töröld a böngésző adatait a fotós gépen.
+
+**A QR-kód linkje** a vendég képét nyitja meg, letöltés és megosztás gombbal. Addig él, amíg a képet nem törlöd, illetve amíg az esemény adatait a rendszer nem anonimizálja. Az anonimizálás az automatalinket is megszünteti; a képek a fájltárban maradnak, onnan kézzel törölheted őket.
+
+**Cím és HTTPS.** A böngésző csak HTTPS címen (vagy azon a gépen, ahol a Nyitány fut, a `localhost` címen) engedi a kamerát. A QR-kód a `.env` fájl `APP_URL` vagy `DOMAIN` címére mutat, ennek híján arra a címre, amelyen az automata meg van nyitva. `localhost` címet a vendégek telefonja nem tud megnyitni, ezért éles használathoz állíts be saját domaint (lásd: *Élő kamerás beléptetés és HTTPS*).
+
+**Nyomtatás.** A Nyomtatás gomb a fotós gép alapértelmezett nyomtatójára küldi a képet, 10×15-ös lapra. Ha nem akarod, hogy minden képnél megjelenjen a nyomtatási ablak, indítsd a Chrome-ot a `--kiosk-printing` kapcsolóval.
+
 ## Szerepkörök és hozzáférés
 
 Az **adminisztrátor** mindent lát és csinál: eseményt hoz létre, másol és töröl, beállít, felhasználókat kezel, anonimizál.
@@ -142,6 +158,7 @@ A **segéd** csak azokon az eseményeken dolgozik, amelyekhez hozzárendelted, �
 | Kivetítő | a tévé és kivetítő linkjei, üdvözlő üzenetek |
 | Szavazás | szavazás kiírása, kiküldése és eredménye |
 | Tombola | felajánlott tombolatárgyak: mi az és ki hozta |
+| Szelfi-automata | a fotós gép linkje, beállításai és a kép terve |
 | E-mail | bál előtti levél kiküldése, elküldött levelek |
 | Napló | ki, mikor, mit csinált |
 

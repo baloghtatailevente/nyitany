@@ -1,0 +1,162 @@
+'use strict';
+// Böngészős teszt a szelfi-automatára (Playwright, a Chromium beépített álkamerájával).
+// A szervernek futnia kell: BASE=http://localhost:3998 node test/ui.szelfi.js
+const { chromium } = require('playwright');
+const assert = require('assert');
+const BASE = process.env.BASE || 'http://localhost:3998';
+const SHOTS = process.env.SHOTS || '/tmp/shots';
+
+(async () => {
+  require('fs').mkdirSync(SHOTS, { recursive: true });
+  const ok = (n) => console.log('  ✓', n);
+  const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream=device-count=2'] });
+  const errors = [];
+  const open = async (opts) => {
+    const c = await browser.newContext({ locale: 'hu-HU', viewport: { width: 1280, height: 800 }, ...opts });
+    await c.route(/cdnjs|jsdelivr|fonts\.g/, (r) => r.abort());
+    const p = await c.newPage();
+    p.on('pageerror', (x) => errors.push(x.message));
+    p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_/.test(m.text())) errors.push(m.text()); });
+    return p;
+  };
+  const page = await open();
+  const call = (m, p, b) => page.evaluate(async ([m, p, b]) => { const r = await fetch(p, { method: m, headers: { 'Content-Type': 'application/json', 'X-Nyitany': '1' }, body: b ? JSON.stringify(b) : undefined }); return r.json(); }, [m, p, b]);
+  await page.goto(BASE);
+  await page.fill('#le', 'admin@example.hu'); await page.fill('#lp', 'titkos-jelszo-1'); await page.click('#lf button[type=submit]');
+  await page.waitForSelector('text=Események');
+  const { id: eid } = await call('POST', '/api/events', { name: 'Szelfi bál ' + Date.now().toString(36), date: '2027-03-20', venue: 'Vigadó', cap: 80 });
+
+  // --- link létrehozása
+  await page.goto(`${BASE}/#esemeny-${eid}-szelfi`); await page.reload();
+  await page.click('[data-act=bthtok]');
+  const link = (await page.textContent('.burl')).trim();
+  assert.match(link, /\/foto\/[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+  await page.waitForSelector('text=Még egy gép sem nyitotta meg a linket');
+  ok('admin: automatalink létrehozása');
+
+  // --- képtervező
+  await page.click('[data-act=bthedit]');
+  await page.waitForSelector('#boothed canvas');
+  await page.click('#boothed [data-ed=addText]');
+  await page.fill('#boothed textarea', 'Boldog bált!');
+  await page.click('#boothed [data-emoji="🎉"]');
+  await page.setInputFiles('#boothed .bimgf', 'public/icon-192.png');
+  await page.waitForSelector('.toast >> text=Kép hozzáadva');
+  // húzás az egérrel: a kijelölt kép elmozdul
+  const box = await page.locator('#boothed canvas').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 + 150, box.y + box.height / 2 + 60, { steps: 4 }); await page.mouse.up();
+  await page.waitForTimeout(16000); // a lap közben időzítve frissülne
+  assert.ok(await page.locator('#boothed canvas').isVisible(), 'a tervező nyitva marad');
+  await page.screenshot({ path: `${SHOTS}/szelfi-tervezo.png` });
+  await page.keyboard.press('Control+z'); await page.keyboard.press('Control+y');
+  await page.click('#boothed [data-be=save]');
+  await page.waitForSelector('#boothed', { state: 'detached' });
+  const ds = (await call('GET', '/api/events/' + eid)).booth.designs.grid4.elements;
+  assert.ok(ds.some((x) => x.text === 'Boldog bált!') && ds.some((x) => x.char === '🎉'));
+  const im = ds.find((x) => x.type === 'image'); assert.ok(im && im.cx > 950, 'a húzás elmentve: ' + JSON.stringify(im));
+  ok('képtervező: szöveg, matrica, saját kép, húzás, mentés; a lap frissülése nem zárja be');
+
+  // --- beállítások
+  await page.fill('[data-f="bth.countdown"]', '1'); await page.press('[data-f="bth.countdown"]', 'Tab');
+  await page.waitForSelector('.toast >> text=Mentve');
+  await page.fill('[data-f="bth.title"]', 'Mosolyt kérünk!'); await page.press('[data-f="bth.title"]', 'Tab');
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${SHOTS}/szelfi-admin.png`, fullPage: true });
+
+  // --- az automata (külön, be nem jelentkezett böngésző)
+  const booth = await open({ permissions: ['camera'] });
+  await booth.goto(link.toLowerCase().replace(/^.*\/foto/, BASE + '/foto'));
+  await booth.waitForSelector('#idle:not(.hidden)');
+  assert.equal(await booth.textContent('#idleTitle'), 'Mosolyt kérünk!');
+  assert.equal(await booth.locator('text=Beállítások').count(), 0);
+  await booth.waitForFunction(() => document.querySelector('#video').videoWidth > 0);
+  await booth.screenshot({ path: `${SHOTS}/szelfi-kezdo.png` });
+  await booth.click('#idle');
+  assert.equal(await booth.locator('.type').count(), 3);
+  await booth.waitForTimeout(300);
+  await booth.screenshot({ path: `${SHOTS}/szelfi-valaszto.png` });
+  await booth.click('#chooseBack'); await booth.waitForSelector('#idle:not(.hidden)');
+  // egyetlen gombbal: az első nyomás a választót nyitja, a második az előre kijelölt típust (4 kép) indítja
+  await booth.keyboard.press('Enter'); await booth.waitForSelector('#choose:not(.hidden)'); await booth.keyboard.press('Enter');
+  await booth.waitForSelector('#countWrap:not(.hidden)');
+  assert.match(await booth.textContent('#shotInfo'), /\/ 4/);
+  await booth.waitForSelector('#qrCode img', { timeout: 30000 });
+  await booth.waitForTimeout(400);
+  await booth.screenshot({ path: `${SHOTS}/szelfi-kesz.png` });
+  let e = await call('GET', '/api/events/' + eid);
+  const dir = e.folders.find((f) => f.name === 'Szelfik');
+  assert.equal(e.files.filter((f) => f.dir === dir.id && /^szelfi_\d{8}_\d{6}\.jpg$/.test(f.name)).length, 1);
+  ok('automata: fotózás, QR-kód, a kép a Szelfik mappában');
+
+  // --- a QR-kód tényleg a vendég képére visz (a beléptető olvasójával dekódolva)
+  await booth.addScriptTag({ url: '/vendor/jsQR.js' });
+  const url = await booth.evaluate(async () => { const i = document.querySelector('#qrCode img'); await i.decode(); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return window.jsQR(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height).data; });
+  const phone = await open({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+  await phone.goto(url);
+  await phone.waitForFunction(() => { const i = document.querySelector('#v img'); return i && i.naturalWidth === 1800; });
+  const [dl] = await Promise.all([phone.waitForEvent('download'), phone.click('text=Letöltés')]);
+  assert.match(dl.suggestedFilename(), /^szelfi.*\.jpg$/);
+  await phone.screenshot({ path: `${SHOTS}/szelfi-vendeg.png`, fullPage: true });
+  ok('vendég: a QR-kód a képet nyitja meg, letölthető');
+
+  // --- hálózat nélkül is megy, és később felkerül (a lap újratöltése után is megvan)
+  await booth.click('#doneBtn');
+  await booth.route('**/photos?*', (r) => r.abort());
+  await booth.click('#idle'); await booth.click('[data-type=single]');
+  await booth.waitForSelector('#qrText >> text=A képet megőriztük', { timeout: 30000 });
+  await booth.reload();
+  await booth.waitForSelector('#idle:not(.hidden)');
+  await page.waitForTimeout(6000);
+  assert.equal((await call('GET', '/api/events/' + eid)).booth.devs[0].pending, 1, 'az admin látja, hogy egy kép vár');
+  await booth.unroute('**/photos?*');
+  for (let i = 0; i < 20 && (await call('GET', '/api/events/' + eid)).booth.count < 2; i++) await page.waitForTimeout(1000);
+  assert.equal((await call('GET', '/api/events/' + eid)).booth.count, 2);
+  ok('automata: kiesett hálózatnál a kép a gépen vár, majd magától felkerül');
+
+  // --- kamera és elrendezés az adminból, próbanyomtatás
+  await booth.evaluate(() => { window.printed = 0; window.print = () => { window.printed++; }; });
+  await page.reload(); await page.waitForSelector('.bdev select');
+  const cams = await page.locator('.bdev option').allTextContents(); assert.equal(cams.length, 3, cams.join());
+  const other = (await call('GET', '/api/events/' + eid)).booth.devs[0].now === cams[1] ? cams[2] : cams[1];
+  await page.selectOption('.bdev select', other);
+  await page.waitForSelector('.toast >> text=Kamera kiválasztva');
+  await booth.waitForFunction((l) => document.querySelector('#video').srcObject?.getVideoTracks()[0]?.label === l, other, { timeout: 15000 });
+  await page.selectOption('[data-f="bth.layout"]', 'strip');
+  await page.waitForSelector('.toast >> text=Mentve');
+  await booth.waitForFunction(() => document.querySelector('#pageStyle').textContent.includes('4in 6in'), null, { timeout: 15000 });
+  await page.click('[data-act=bthprint]');
+  await booth.waitForFunction(() => window.printed === 1, null, { timeout: 15000 });
+  // csak a csík marad bekapcsolva: nincs választó
+  await page.uncheck('[data-f="bth.types"][value=single]'); await page.waitForTimeout(1000);
+  await page.uncheck('[data-f="bth.types"][value=grid4]'); await page.waitForTimeout(7000);
+  await booth.click('#idle');
+  assert.ok(await booth.locator('#choose').isHidden());
+  await booth.waitForSelector('#qrCode img', { timeout: 30000 });
+  assert.equal(await booth.evaluate(() => document.querySelector('#reviewImg').naturalWidth), 1200, 'csík: két példány egymás mellett');
+  await booth.waitForTimeout(400);
+  await booth.screenshot({ path: `${SHOTS}/szelfi-csik.png` });
+  await booth.evaluate(() => document.fullscreenElement && document.exitFullscreen()); await booth.waitForTimeout(500);
+  await booth.setViewportSize({ width: 800, height: 1200 });
+  await booth.screenshot({ path: `${SHOTS}/szelfi-allo.png` });
+  ok('admin: kamera, elrendezés és próbanyomtatás az automatán is életbe lép');
+
+  await page.check('[data-f="bth.types"][value=single]'); await page.waitForTimeout(1000);
+  await page.check('[data-f="bth.types"][value=grid4]'); await page.waitForTimeout(6000);
+  await booth.click('#doneBtn'); await booth.waitForTimeout(500); await booth.click('#idle'); await booth.waitForSelector('#choose:not(.hidden)'); await booth.waitForTimeout(300);
+  await booth.screenshot({ path: `${SHOTS}/szelfi-valaszto-allo.png` });
+  ok('típusválasztás: mindhárom, egy típusnál nincs választó, egy gombbal is megy');
+
+  // --- megszüntetés (a nyitott választóból is leáll)
+  await page.click('[data-act=bthoff]'); await page.click('[data-act=bthoff-ok]');
+  await booth.waitForSelector('#error >> text=megszűnt', { timeout: 15000 });
+  ok('a megszüntetett link leállítja az automatát');
+
+  await page.setViewportSize({ width: 390, height: 844 }); await page.reload(); await page.waitForSelector('#bprev');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 1, 'mobilon nem lóg ki');
+  await page.screenshot({ path: `${SHOTS}/szelfi-admin-mobil.png`, fullPage: true });
+  await page.click('[data-act=bthedit]'); await page.waitForTimeout(500);
+  await page.screenshot({ path: `${SHOTS}/szelfi-tervezo-mobil.png` });
+  assert.deepEqual(errors, [], 'JavaScript hibák: ' + errors.join(' | '));
+  ok('mobilnézet, nincs JavaScript hiba');
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });

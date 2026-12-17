@@ -20,7 +20,7 @@ const LOGO = '<i aria-hidden="true"></i>';
 const VMETA = document.querySelector('meta[name="app-version"]');
 const VER = { label: VMETA ? VMETA.content : '', build: VMETA ? VMETA.dataset.build : '', fresh: null };
 const VARS = ['név', 'esemény', 'dátum', 'helyszín', 'asztal', 'jegyek', 'fizetendő', 'befizetve', 'hátralék', 'kód'];
-const TABS = [['attekintes', 'Áttekintés'], ['jel', 'Jelentkezések'], ['ules', 'Ülésrend'], ['belep', 'Beléptetés'], ['ruhatar', 'Ruhatár'], ['kivetito', 'Kivetítő'], ['szavazas', 'Szavazás'], ['tombola', 'Tombola'], ['fajl', 'Fájltár'], ['email', 'E-mail'], ['naplo', 'Napló'], ['beall', 'Beállítások']];
+const TABS = [['attekintes', 'Áttekintés'], ['jel', 'Jelentkezések'], ['ules', 'Ülésrend'], ['belep', 'Beléptetés'], ['ruhatar', 'Ruhatár'], ['kivetito', 'Kivetítő'], ['szavazas', 'Szavazás'], ['tombola', 'Tombola'], ['szelfi', 'Szelfi-automata'], ['fajl', 'Fájltár'], ['email', 'E-mail'], ['naplo', 'Napló'], ['beall', 'Beállítások']];
 const sv = (d) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const IC = {
   events: sv('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/>'),
@@ -143,6 +143,7 @@ const AREAS = [
   ['kivetito', 'Kivetítő', 'tévé és kivetítő linkjei, üdvözlő üzenetek'],
   ['szavazas', 'Szavazás', 'szavazás kiírása, kiküldése és eredménye'],
   ['tombola', 'Tombola', 'felajánlott tombolatárgyak: mi az és ki hozta'],
+  ['szelfi', 'Szelfi-automata', 'fotós gép linkje, beállításai és képterve'],
   ['email', 'E-mail', 'bál előtti levél kiküldése, elküldött levelek'],
   ['naplo', 'Napló', 'ki, mikor, mit csinált'],
 ];
@@ -203,6 +204,7 @@ function rail() {
     const openPolls = (e.polls || []).filter((p) => p.status === 'open').length;
     if (openPolls) cnt.szavazas = [openPolls, false];
     if (e.tombola && e.tombola.length) cnt.tombola = [e.tombola.length, false];
+    if (e.booth && e.booth.count) cnt.szelfi = [e.booth.count, false];
     if (e.files && e.files.length) cnt.fajl = [e.files.length, false];
   }
   const c = (k) => (cnt[k] ? `<span class="cnt ${cnt[k][1] ? 'hot' : ''}">${cnt[k][0]}</span>` : '');
@@ -261,7 +263,7 @@ ${S.list.length ? `${feat}${rest.length ? `<p class="evsl">Később</p><div clas
 // A Jelentkezések lap a befizetést rögzítőnek is kell; a Beállítások csak az adminé.
 // A fájltárat mindenki látja, aki az eseményhez hozzá van rendelve.
 // A Beállításokban kikapcsolt funkciók (e.off) lapja senkinek nem jelenik meg.
-const FEATS = [['ruhatar', 'Ruhatár', 'kabátok fogasszámmal, a belépő QR-kódjával'], ['kivetito', 'Kivetítő', 'üdvözlő tévé, érkezők, szavazás állása'], ['szavazas', 'Szavazás', 'e-mailes szavazás a vendégeknek'], ['tombola', 'Tombola', 'a felajánlott tárgyak listája: mi az és ki hozta'], ['fajl', 'Fájltár', 'közös fájlok a szervezőknek'], ['szek', 'Székre ültetés', 'az asztalon belül konkrét szék minden vendégnek; a beléptetésnél és a kivetítőn is látszik']];
+const FEATS = [['ruhatar', 'Ruhatár', 'kabátok fogasszámmal, a belépő QR-kódjával'], ['kivetito', 'Kivetítő', 'üdvözlő tévé, érkezők, szavazás állása'], ['szavazas', 'Szavazás', 'e-mailes szavazás a vendégeknek'], ['tombola', 'Tombola', 'a felajánlott tárgyak listája: mi az és ki hozta'], ['szelfi', 'Szelfi-automata', 'fotózás a helyszínen; a vendég QR-kóddal viszi el a képét'], ['fajl', 'Fájltár', 'közös fájlok a szervezőknek'], ['szek', 'Székre ültetés', 'az asztalon belül konkrét szék minden vendégnek; a beléptetésnél és a kivetítőn is látszik']];
 const featOn = (e, k) => !(e.off || []).includes(k);
 /** Székre ültetés bekapcsolva? Kikapcsolva a székek sehol nem látszanak, az ülésrend csak asztalokkal megy. */
 const seatsOn = (e) => featOn(e, 'szek');
@@ -272,7 +274,7 @@ function eventV() {
   const e = ev(), T = tabsFor(e);
   if (!T.length) return `<section class="wrap pad"><div class="empty">Ehhez az eseményhez jelenleg nincs hozzáférésed. Szólj az adminisztrátornak.</div></section>`;
   if (!T.some((t) => t[0] === S.tab)) S.tab = T[0][0];
-  const V = { attekintes: overV, jel: regsV, ules: seatV, belep: checkV, ruhatar: cloakV, kivetito: screenV, szavazas: pollV, tombola: tombolaV, fajl: filesV, email: mailV, naplo: logV, beall: setV };
+  const V = { attekintes: overV, jel: regsV, ules: seatV, belep: checkV, ruhatar: cloakV, kivetito: screenV, szavazas: pollV, tombola: tombolaV, szelfi: boothV, fajl: filesV, email: mailV, naplo: logV, beall: setV };
   const lab = (TABS.find((t) => t[0] === S.tab) || ['', ''])[1];
   const smtpNote = e.smtp || (S.tab !== 'email' && S.tab !== 'jel') ? '' : '<p class="notice">Az e-mail küldés nincs beállítva a szerveren (SMTP), ezért a levelek nem mennek ki a vendégeknek. A beállítást a README írja le.</p>';
   return `<header class="ctx"><div class="ctxt"><h1>${h(e.name)}</h1><p class="sub"><b>${lab}</b> · ${dd(e.date)}${e.time ? ', ' + h(e.time) : ''} · ${h(e.venue)}</p></div>
@@ -1215,6 +1217,73 @@ async function tbAdd() {
   toast(`Felvéve: ${r.no}. ${r.what}`);
 }
 
+// --- szelfi-automata
+const boothUrl = (e) => `${location.origin}/foto/${e.booth.token.slice(0, 5)}-${e.booth.token.slice(5)}`;
+const isLocal = (host) => /^(localhost|127\.|\[?::1)/.test(host);
+const B_RES = [['1280x720', '1280 × 720'], ['1920x1080', '1920 × 1080 (Full HD)'], ['3840x2160', '3840 × 2160 (4K, ha a kamera tudja)']];
+function boothDev(d) {
+  const cams = [...new Set([...(d.cams || []), ...(d.cam ? [d.cam] : [])])];
+  const st = d.live ? `működik${d.now ? `, kamera: ${h(d.now)}` : ''}` : `most nem jelentkezik (utoljára: ${tm(d.seen)})`;
+  return `<div class="ckr bdev"><div class="who"><b>${d.live ? 'Bekapcsolt automata' : 'Automata'}</b><small>${st}</small>${d.pending ? `<small class="warnline">${d.pending} kép vár feltöltésre ezen a gépen</small>` : ''}${d.note ? `<small class="warnline">${h(d.note)}</small>` : ''}</div>
+<div class="bdevr"><label><span>Kamera</span><select data-f="bcam.${h(d.id)}"><option value="">Automatikus</option>${cams.map((c) => `<option value="${h(c)}" ${c === d.cam ? 'selected' : ''}>${h(c)}</option>`).join('')}</select></label><button class="ghost" data-act="bthprint" data-id="${h(d.id)}" ${d.live ? '' : 'disabled'}>Próbanyomtatás</button></div></div>`;
+}
+function boothV(e) {
+  const b = e.booth;
+  if (!b) return '<div class="empty">Ehhez nincs hozzáférésed.</div>';
+  const c = b.cfg, B = window.NYBOOTH;
+  const ck = (k, t, sub) => `<label class="ck"><input type="checkbox" data-f="bth.${k}" ${c[k] ? 'checked' : ''}>${t}</label>${sub ? `<p class="sub bcks">${sub}</p>` : ''}`;
+  const num = (k, t, min, max) => `<label><span>${t}</span><input type="number" min="${min}" max="${max}" data-f="bth.${k}" value="${c[k]}"></label>`;
+  const sel = (k, t, L) => `<label><span>${t}</span><select data-f="bth.${k}">${L.map(([v, n]) => `<option value="${v}" ${c[k] === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+  const txt = (k, t) => `<label><span>${t}</span><input maxlength="200" data-f="bth.${k}" value="${h(c[k])}"></label>`;
+  const dir = (e.folders || []).find((f) => !f.p && plain(f.name) === 'szelfik');
+  let base = location.hostname; try { if (b.base) base = new URL(b.base).hostname; } catch (_) {}
+  const used = `${Math.round((e.fused || 0) / 1048576)} / ${Math.round(b.max / 1048576)} MB`;
+  const link = e.anon ? '<p class="notice">Az esemény adatai már anonimizálva vannak, ezért az automata nem használható.</p>'
+    : !b.token ? '<p style="max-width:64ch">Egy kamerás gépből (laptop vagy tablet) szelfi-automata lesz: a vendég a képernyőre koppint, visszaszámlálás után elkészül a kép, és QR-kóddal rögtön el is viheti. A gépen csak a linket kell megnyitni, bejelentkezés nélkül.</p><div class="mf" style="justify-content:flex-start"><button class="btn" data-act="bthtok">Automatalink létrehozása</button></div>'
+      : `<p class="sub" style="margin-bottom:10px">Ezt írd be a fotós gép böngészőjébe. Kis- és nagybetűvel, kötőjellel vagy anélkül is jó.</p><div class="lk"><code class="burl">${h(boothUrl(e))}</code></div><div class="acts bacts"><a class="btn sm" href="${h(boothUrl(e))}" target="_blank" rel="noopener">Megnyitás</a><button class="ghost sm" data-act="bthcopy">Link másolása</button><button class="ghost sm" data-act="bthnew">Újragenerálás</button><button class="danger sm" data-act="bthoff">Megszüntetés</button></div>
+<p class="sub" style="margin-top:10px">A link bejelentkezés nélkül működik, ezért ne tedd ki nyilvánosan. A beállítások itt változtathatók, az automatán nem; a módosítás pár másodperc múlva, a kezdőképernyőn lép életbe.</p>`;
+  return `${isLocal(base) && !e.anon ? '<p class="notice">A QR-kódot a vendégek telefonja most nem tudná megnyitni, mert a Nyitány címe localhost. Állíts be saját domaint (DOMAIN vagy APP_URL a .env fájlban); a README „Szelfi-automata” része leírja.</p>' : ''}${featOn(e, 'fajl') ? '' : '<p class="notice">A Fájltár ki van kapcsolva ennél az eseménynél. A képek elmentődnek, de csak akkor látod őket, ha a Beállításokban visszakapcsolod.</p>'}
+<div class="sec"><h3>Automatalink</h3>${link}</div>
+${b.token ? `<div class="sec" style="margin-top:28px"><h3>Fotós gépek</h3>${b.devs.length ? b.devs.map(boothDev).join('') : '<p class="sub">Még egy gép sem nyitotta meg a linket. Megnyitás után itt választhatod ki, melyik kamerát használja.</p>'}</div>` : ''}
+<div class="beallg" style="margin-top:28px"><div class="sec"><div class="sech"><h3>A kép terve</h3><button class="btn sm" data-act="bthedit">Képtervező megnyitása</button></div>
+<div class="bprev"><canvas id="bprev" role="img" aria-label="A kép tervének előnézete"></canvas></div><div class="bform"><div class="btypes" role="group" aria-label="Választható képtípusok"><span>Ezek közül választhat a vendég</span>${B.LAYOUTS.map(([v, n]) => `<label class="ck"><input type="checkbox" data-f="bth.types" value="${v}" ${c.types.includes(v) ? 'checked' : ''}>${n}</label>`).join('')}<p class="sub">${c.types.length > 1 ? 'Koppintás után az automatán megjelenik a választó, a típusok előnézetével.' : 'Egy típusnál nincs választó, koppintásra rögtön indul a fotózás.'}</p></div>${c.types.length > 1 ? sel('layout', 'Előre kijelölt típus (ezt mutatja az előnézet)', B.LAYOUTS.filter((l) => c.types.includes(l[0]))) : ''}</div></div>
+<div class="sec"><h3>Képek és megosztás</h3><div class="bform">${ck('autoSave', 'Képek mentése a Fájltár Szelfik mappájába')}${ck('showQr', 'QR-kód a kész kép mellett', c.autoSave ? 'A vendég a telefonjával beolvassa, és letölti vagy továbbküldi a képét.' : 'Csak akkor jelenik meg, ha a képek mentése be van kapcsolva.')}${ck('saveSingles', 'Az egyes felvételek mentése külön is', 'Több tárhelyet foglal: egy fotózásból akár öt fájl lesz.')}
+<p class="sub">${b.count ? `Eddig ${b.count} kép készült.` : 'Még nem készült kép.'} Az esemény fájltárában ${used} foglalt.</p>${dir && featOn(e, 'fajl') ? `<div><button class="ghost sm" data-act="bthfiles" data-id="${dir.id}">Szelfik mappa megnyitása</button></div>` : ''}</div></div>
+<div class="sec"><h3>Fotózás</h3><div class="bform">${num('countdown', 'Visszaszámlálás (másodperc)', 1, 10)}${sel('res', 'Felbontás', B_RES)}${ck('showCancel', 'Mégse gomb fotózás közben')}${ck('mirrorPreview', 'Tükrözött előnézet (mint egy tükör)')}${ck('mirrorPhoto', 'A kész kép is legyen tükrözött')}</div></div>
+<div class="sec"><h3>Nyomtatás</h3><div class="bform">${ck('printEnabled', 'Nyomtatás gomb megjelenítése', 'A fotós gépre kötött nyomtatóra küldi, 10×15-ös lapra.')}${num('idleTimeout', 'Visszatérés a kezdőképernyőre (másodperc)', 5, 600)}</div></div>
+<div class="sec"><h3>Kezdőképernyő</h3><div class="bform">${txt('title', 'Cím')}${txt('subtitle', 'Alcím')}${ck('fullscreen', 'Teljes képernyő az első koppintásra')}${ck('hideCursor', 'Egérmutató elrejtése')}</div></div></div>`;
+}
+/** A képterv előnézete a lapon; a hátterek és logók egyszer töltődnek le eseményenként. */
+const bpr = { key: '', ev: '', ds: null, assets: {} };
+async function boothPrev() {
+  const cv = $('#bprev'), e = ev();
+  if (!cv || !e || !e.booth) return;
+  const B = window.NYBOOTH, key = e.id + e.name + JSON.stringify(e.booth.designs), l = e.booth.cfg.layout;
+  if (bpr.ev !== e.id) { bpr.ev = e.id; bpr.assets = {}; }
+  if (bpr.key !== key) { bpr.key = key; bpr.ds = B.fullDesigns(e.booth.designs, e.name); }
+  const ds = bpr.ds, store = bpr.assets, [W, H] = B.SIZE[l], s = 900 / Math.max(W, H);
+  const draw = () => { cv.width = Math.round(W * s); cv.height = Math.round(H * s); const x = cv.getContext('2d'); x.scale(s, s); B.renderDesign(x, l, ds[l], () => null, false, store); };
+  draw();
+  await B.loadAssets(ds, (a) => `/api/events/${e.id}/booth/assets/${encodeURIComponent(a)}`, store);
+  if (cv.isConnected) draw();
+}
+function boothEdit(e) {
+  const url = `/api/events/${e.id}/booth`;
+  window.NYBOOTHED.open({
+    name: e.name, cfg: e.booth.cfg, designs: e.booth.designs, toast,
+    url: (a) => `${url}/assets/${encodeURIComponent(a)}`,
+    upload: async (blob) => {
+      let r;
+      try { r = await fetch(url + '/assets', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': blob.type, 'X-Nyitany': '1' }, body: blob }); } catch (_) { throw new Error('Nincs kapcsolat a szerverrel.'); }
+      const d = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((d && d.error) || 'A feltöltés nem sikerült.');
+      return d.id;
+    },
+    save: async (o) => { await api('PATCH', url, o); toast('Képterv mentve, pár másodpercen belül az automatán is életbe lép'); },
+    closed: refresh,
+  });
+}
+
 // --- ruhatár
 const allGuests = (e) => e.regs.flatMap((r) => r.guests.map((g) => ({ g, r })));
 /** A legkisebb szabad fogasszám (a kézzel adott, nem szám jellegű számokat kihagyja). */
@@ -1649,7 +1718,7 @@ function render() {
   }
   document.body.classList.toggle('scanfull', S.view === 'event' && S.tab === 'belep');
   fitScan();
-  setHash(); qr(); attachCam(); maybeCam();
+  setHash(); qr(); attachCam(); maybeCam(); boothPrev();
 }
 
 // ------------------------------------------------------------------ nyomtatás
@@ -1873,6 +1942,14 @@ async function onAct(a, id, b, x) {
     case 'scrthdel-ok': await api('DELETE', `/api/events/${e.id}/screen/themes/${S.thd.id}`); closeM(); S.thd = null; toast('Színkombó törölve'); return refresh();
     case 'scrping': await api('POST', `/api/events/${e.id}/screen/ping`); toast('Próbaüdvözlés elküldve: pár másodpercen belül megjelenik a kivetítőkön'); return;
     // --- szavazás
+    case 'bthtok': await api('POST', `/api/events/${e.id}/booth/token`); closeM(); toast(e.booth.token ? 'Új automatalink készült, a régi megszűnt' : 'Az automatalink elkészült'); return refresh();
+    case 'bthnew': modal(confirmV('Automatalink újragenerálása', 'A mostani link azonnal megszűnik, a fotós gépen az újat kell beírni. Akkor használd, ha a link illetéktelen kézbe került. Az elkészült képek és a vendégeknek adott QR-kódok megmaradnak.', 'bthtok', 'Új link')); return;
+    case 'bthoff': modal(confirmV('Automatalink megszüntetése', 'Az automata azonnal leáll. A beállítások, az elkészült képek és a vendégeknek adott QR-kódok megmaradnak, és később új linket hozhatsz létre.', 'bthoff-ok', 'Megszüntetés')); return;
+    case 'bthoff-ok': await api('DELETE', `/api/events/${e.id}/booth/token`); closeM(); toast('Az automatalink megszűnt'); return refresh();
+    case 'bthcopy': try { await navigator.clipboard.writeText(boothUrl(e)); toast('Link kimásolva'); } catch (_) { toast('A másolás nem sikerült, jelöld ki a linket kézzel'); } return;
+    case 'bthprint': await api('PATCH', `/api/events/${e.id}/booth/devices/${encodeURIComponent(id)}`, { print: true }); toast('Próbanyomtatás elküldve: pár másodpercen belül elindul az automatán, ha épp nem fotóznak'); return;
+    case 'bthfiles': S.tab = 'fajl'; S.fdir = id || null; return render();
+    case 'bthedit': return boothEdit(e);
     case 'tombedit': { const t = (e.tombola || []).find((x) => x.id === id); if (!t) return; S.tbd = { ...t }; modal(tbFormV); $('#tbew')?.focus(); return; }
     case 'tombsave': {
       try { await api('PUT', `/api/tombola/${S.tbd.id}`, { what: $('#tbew').value, who: $('#tbed').value, note: $('#tben').value }); }
@@ -2073,6 +2150,13 @@ async function setF(el) {
   const e = ev(), f = el.dataset.f, p = f.split('.'), v = el.type === 'checkbox' ? el.checked : el.value;
   try {
     if (f === 'mp') { S.mp = v; updMailPrev(e); return; }
+    if (f === 'bth.types') {
+      const types = [...document.querySelectorAll('[data-f="bth.types"]:checked')].map((x) => x.value);
+      if (!types.length) { el.checked = true; toast('Legalább egy képtípus maradjon bejelölve.'); return; }
+      await api('PATCH', `/api/events/${e.id}/booth`, { types }); toast('Mentve, pár másodpercen belül az automatán is életbe lép'); return refresh();
+    }
+    if (p[0] === 'bth') { await api('PATCH', `/api/events/${e.id}/booth`, { [p[1]]: el.type === 'number' ? Number(v) : v }); toast('Mentve, pár másodpercen belül az automatán is életbe lép'); return refresh(); }
+    if (p[0] === 'bcam') { await api('PATCH', `/api/events/${e.id}/booth/devices/${encodeURIComponent(p[1])}`, { cam: v || null }); toast('Kamera kiválasztva, pár másodpercen belül átvált'); return refresh(); }
     if (f === 'scr.msgs') { await api('PATCH', `/api/events/${e.id}/screen`, { msgs: String(v).split('\n').map((x) => x.trim()).filter(Boolean) }); toast('Üzenetek mentve'); return refresh(); }
     if (f === 'scr.show') { await api('PATCH', `/api/events/${e.id}/screen`, { show: Number(v) }); toast(`Mentve: ${Number(v)} másodperc`); return refresh(); }
     if (f === 'scr.names') { await api('PATCH', `/api/events/${e.id}/screen`, { names: !!v }); toast('Mentve'); return refresh(); }
@@ -2228,7 +2312,7 @@ document.addEventListener('drop', (x) => {
 });
 // több eszközös munka: a nyitott eseményt időnként frissítjük
 setInterval(async () => {
-  if (!S.me || S.view !== 'event' || S.m || drag || S.rEdit || document.visibilityState !== 'visible') return;
+  if (!S.me || S.view !== 'event' || S.m || drag || S.rEdit || window.NYBOOTHED.isOpen() || document.visibilityState !== 'visible') return;
   const a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
   try { await loadEv(); if (S.tab === 'belep') updCheck(); else if (S.tab === 'ruhatar') updCloak(); else render(); } catch (_) {}

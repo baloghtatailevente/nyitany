@@ -30,6 +30,8 @@ function shellRequest(req, url) {
   if (url.pathname.startsWith('/j/')) return false;
   // a kivetítő és a szavazóoldal mindig élő adat, nem a szervezői felület része
   if (url.pathname.startsWith('/kivetito/') || url.pathname.startsWith('/sz/')) return false;
+  // a szelfi-automata és a vendég képe sem
+  if (url.pathname.startsWith('/foto/') || url.pathname.startsWith('/szelfi/')) return false;
   if (req.method !== 'GET') return false;
   return true;
 }

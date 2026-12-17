@@ -3,14 +3,16 @@ const db = require('./db');
 const mail = require('./mail');
 const D = require('./defaults');
 const crypto = require('crypto');
+const QRCode = require('qrcode');
 const { HttpError, bad, slugify, randomCode, hashPassword, verifyPassword, isoDate, ms, str, int, isEmail, ft } = require('./util');
 
 const METHODS = ['Készpénz', 'Átutalás', 'Bankkártya'];
 const routes = [];
-/** Útvonal: auth = 'user' (bejelentkezett), 'admin', vagy 'public'. opts.raw: nyers törzs (fájl), legfeljebb ennyi bájt. */
+/** Útvonal: auth = 'user' (bejelentkezett), 'admin', vagy 'public'. opts.raw: nyers törzs (fájl), legfeljebb ennyi bájt.
+    opts.pre: a törzs beolvasása előtt fut (nyilvános feltöltésnél itt derül ki, hogy érvényes-e a link). */
 function R(method, pattern, auth, handler, opts = {}) {
   const re = new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$');
-  routes.push({ method, re, auth, handler, raw: opts.raw || 0 });
+  routes.push({ method, re, auth, handler, raw: opts.raw || 0, pre: opts.pre || null });
 }
 
 const forbidden = () => new HttpError(403, 'Ehhez nincs jogosultságod.');
@@ -21,8 +23,8 @@ const id = (v, name = 'azonosító') => int(v, name, { min: 1, max: 2147483647 }
  * Területek, amelyekhez egy segéd eseményenként hozzáférhet. Az adminisztrátor mindenhez hozzáfér,
  * a Beállítások lap pedig csak az övé.
  */
-const AREAS = ['attekintes', 'jel', 'fiz', 'ules', 'belep', 'ruhatar', 'kivetito', 'szavazas', 'tombola', 'email', 'naplo'];
-const AREA_NAMES = { attekintes: 'áttekintés', jel: 'jelentkezések', fiz: 'befizetések', ules: 'ülésrend', belep: 'beléptetés', ruhatar: 'ruhatár', kivetito: 'kivetítő', szavazas: 'szavazás', tombola: 'tombola', email: 'e-mail', naplo: 'napló' };
+const AREAS = ['attekintes', 'jel', 'fiz', 'ules', 'belep', 'ruhatar', 'kivetito', 'szavazas', 'tombola', 'szelfi', 'email', 'naplo'];
+const AREA_NAMES = { attekintes: 'áttekintés', jel: 'jelentkezések', fiz: 'befizetések', ules: 'ülésrend', belep: 'beléptetés', ruhatar: 'ruhatár', kivetito: 'kivetítő', szavazas: 'szavazás', tombola: 'tombola', szelfi: 'szelfi-automata', email: 'e-mail', naplo: 'napló' };
 const cleanPerms = (v) => (Array.isArray(v) ? AREAS.filter((a) => v.includes(a)) : []);
 // a régi level oszlop is kitöltve marad (a NOT NULL és a CHECK miatt)
 const levelFor = (perms) => (perms.length === 1 && perms[0] === 'belep' ? 'belep' : 'szerk');
@@ -169,8 +171,8 @@ R('GET', '/api/events', 'user', async (ctx) => {
 });
 
 /** Eseményenként kikapcsolható funkciók. */
-const FEATURES = ['ruhatar', 'kivetito', 'szavazas', 'tombola', 'fajl', 'szek'];
-const FEATURE_NAMES = { ruhatar: 'Ruhatár', kivetito: 'Kivetítő', szavazas: 'Szavazás', tombola: 'Tombola', fajl: 'Fájltár', szek: 'Székre ültetés' };
+const FEATURES = ['ruhatar', 'kivetito', 'szavazas', 'tombola', 'szelfi', 'fajl', 'szek'];
+const FEATURE_NAMES = { ruhatar: 'Ruhatár', kivetito: 'Kivetítő', szavazas: 'Szavazás', tombola: 'Tombola', szelfi: 'Szelfi-automata', fajl: 'Fájltár', szek: 'Székre ültetés' };
 /** Székre ültetés: kikapcsolva a széket sehol nem mutatjuk (a háttérben megmarad, visszakapcsoláskor újra látszik). */
 const seatsOn = (e) => !(e.features_off || []).includes('szek');
 
@@ -218,6 +220,9 @@ R('POST', '/api/events', 'admin', async (ctx) => {
       [o.name, slug, o.event_date, o.event_time || '', o.venue, o.capacity, src ? src.gdpr_text : null, src ? src.gdpr_days : null, m.confirm_subject, m.confirm_body, m.pre_subject, m.pre_body]);
     if (src) {
       await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9, features_off=$10, mail_wait_subject=$11, mail_wait_body=$12, mail_poll_subject=$13, mail_poll_body=$14, screen_themes=$15::jsonb, screen_show=$16 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on, src.features_off || [], src.mail_wait_subject, src.mail_wait_body, src.mail_poll_subject, src.mail_poll_body, JSON.stringify(src.screen_themes || []), src.screen_show]);
+      // a szelfi-automata beállításai és képtervei is átjönnek, a link és a képek nem
+      await t.run('UPDATE events SET booth_cfg=$2::jsonb, booth_designs=$3::jsonb WHERE id=$1', [e.id, JSON.stringify(src.booth_cfg || {}), src.booth_designs ? JSON.stringify(src.booth_designs) : null]);
+      await t.run('INSERT INTO booth_assets (event_id, id, mime, data) SELECT $1, id, mime, data FROM booth_assets WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO ticket_types (event_id, name, price, quota, sort) SELECT $1, name, price, quota, sort FROM ticket_types WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO form_fields (event_id, key, label, type, required, who, options, locked, sort) SELECT $1, key, label, type, required, who, options, locked, sort FROM form_fields WHERE event_id=$2', [e.id, src.id]);
       await t.run('INSERT INTO seat_tables (event_id, name, shape, seats, x, y) SELECT $1, name, shape, seats, x, y FROM seat_tables WHERE event_id=$2 ORDER BY id', [e.id, src.id]);
@@ -294,6 +299,7 @@ async function bundle(eid, acc) {
     screen: can('kivetito') ? { token: e.screen_token, msgs: e.screen_msgs || [], names: e.screen_names, theme: e.screen_theme, themes: e.screen_themes || [], show: Number(e.screen_show), pairs: pairs.map(pairOut) } : null,
     files: files.files, folders: files.folders, fused: files.used, fpeople: files.people,
     polls,
+    booth: can('szelfi') ? await boothBundle(e) : null,
     tombola: can('tombola') ? tombola.map(tombolaOut) : null,
     open: e.is_open, waitOn: e.waitlist_on, anon: e.anonymized, off: e.features_off || [],
     // várólista: a jelentkezések kezelője látja (a vendégek adataival együtt)
@@ -1009,7 +1015,10 @@ async function anonymize(eid, who) {
     }
     await t.run(`UPDATE tombola_items SET donor='' WHERE event_id=$1`, [eid]);
     await t.run(`UPDATE poll_ballots SET email='' WHERE poll_id IN (SELECT id FROM polls WHERE event_id=$1)`, [eid]);
-    await t.run('UPDATE events SET anonymized=true, is_open=false WHERE id=$1', [eid]);
+    // a szelfik a fájltárban maradnak, de a vendégeknek adott linkek és az automata linkje megszűnnek
+    await t.run('UPDATE event_files SET share_token=NULL WHERE event_id=$1 AND share_token IS NOT NULL', [eid]);
+    await t.run('DELETE FROM booth_devices WHERE event_id=$1', [eid]);
+    await t.run('UPDATE events SET anonymized=true, is_open=false, booth_token=NULL WHERE id=$1', [eid]);
     await log(t, eid, who, 'Személyes adatok anonimizálva');
   });
 }
@@ -1667,6 +1676,239 @@ R('DELETE', '/api/files/:fid', 'user', async (ctx) => {
   return { ok: true };
 });
 
+// ---------------------------------------------------------------- szelfi-automata
+// A fotós gép (laptop, tablet kamerával) bejelentkezés nélkül, egy titkos linkkel nyitja meg az oldalt (/foto/<kód>).
+// Minden beállítás az adminban van; az automata néhány másodpercenként jelentkezik (ping), és megkapja őket.
+// A kész képek a fájltár „Szelfik” mappájába kerülnek; a vendég a képernyőn lévő QR-kóddal töltheti le a sajátját.
+const BOOTH_PHOTO_MAX = 10 * 1024 * 1024;
+const BOOTH_ASSET_MAX = 12 * 1024 * 1024;
+const BOOTH_ASSETS_MAX = 80 * 1024 * 1024;
+const BOOTH_FOLDER = 'Szelfik';
+const BOOTH_BY = 'Szelfi-automata';
+const BOOTH_LAYOUTS = { single: 1, grid4: 4, strip: 3 };
+const BOOTH_RES = ['1280x720', '1920x1080', '3840x2160'];
+const BOOTH_DEF = {
+  // types: amiből a vendég választhat (egynél nincs választás); layout: az alapértelmezett típus
+  types: ['single', 'grid4', 'strip'], layout: 'grid4', res: '1920x1080', countdown: 3, title: 'Készíts egy szelfit!', subtitle: 'Érintsd meg a képernyőt vagy nyomd meg a gombot',
+  mirrorPreview: true, mirrorPhoto: false, showCancel: true, autoSave: true, saveSingles: false, showQr: true,
+  printEnabled: true, idleTimeout: 30, hideCursor: false, fullscreen: true,
+};
+function boothCfg(e) {
+  const c = { ...BOOTH_DEF, ...(e.booth_cfg || {}) };
+  if (!c.types.includes(c.layout)) c.layout = c.types[0]; // az alapértelmezett típust kikapcsolták
+  return c;
+}
+function boothCfgInput(b) {
+  const o = {};
+  for (const k of Object.keys(BOOTH_DEF)) {
+    if (b[k] === undefined) continue;
+    if (typeof BOOTH_DEF[k] === 'boolean') o[k] = !!b[k];
+    else if (k === 'types') {
+      o[k] = Object.keys(BOOTH_LAYOUTS).filter((l) => Array.isArray(b[k]) && b[k].includes(l));
+      if (!o[k].length) throw bad('Legalább egy képtípus maradjon bekapcsolva.');
+    } else if (k === 'layout') { if (!Object.hasOwn(BOOTH_LAYOUTS, b[k])) throw bad('Ismeretlen elrendezés.'); o[k] = b[k]; }
+    else if (k === 'res') { if (!BOOTH_RES.includes(b[k])) throw bad('Ismeretlen felbontás.'); o[k] = b[k]; }
+    else if (k === 'countdown') o[k] = int(b[k], 'visszaszámlálás (1–10 másodperc)', { min: 1, max: 10 });
+    else if (k === 'idleTimeout') o[k] = int(b[k], 'visszatérés ideje (5–600 másodperc)', { min: 5, max: 600 });
+    else o[k] = str(b[k], k === 'title' ? 'cím' : 'alcím', { max: 200 });
+  }
+  return o;
+}
+/** Képterv ellenőrzése: csak az ismert mezők maradnak meg, ésszerű határok között. */
+const ASSET_ID = /^[A-Za-z0-9_-]{6,40}$/;
+function boothDesignInput(layout, d) {
+  if (!d || typeof d !== 'object' || !Array.isArray(d.elements)) throw bad('Hibás képterv.');
+  if (d.elements.length > 150) throw bad('Túl sok elem van a képterven (legfeljebb 150).');
+  const num = (v, min, max, def) => { const n = Number(v); return v == null || !Number.isFinite(n) ? def : Math.min(max, Math.max(min, n)); };
+  const col = (v, def) => (/^#[0-9a-f]{6}$/i.test(String(v)) ? String(v).toLowerCase() : def);
+  const asset = (v) => (ASSET_ID.test(String(v || '')) ? String(v) : null);
+  const els = [];
+  for (const [i, x] of d.elements.entries()) {
+    if (!x || typeof x !== 'object') throw bad('Hibás képterv.');
+    const el = { id: /^[A-Za-z0-9_-]{1,40}$/.test(String(x.id)) ? String(x.id) : 'e' + i, type: x.type, cx: num(x.cx, -5000, 5000, 0), cy: num(x.cy, -5000, 5000, 0), rot: num(x.rot, -360, 360, 0) };
+    if (x.type !== 'photo') el.opacity = num(x.opacity, 0, 100, 100);
+    if (x.type !== 'text') { el.w = num(x.w, 1, 8000, 100); el.h = num(x.h, 1, 8000, 100); }
+    if (x.type === 'photo') Object.assign(el, { slot: num(x.slot, 0, BOOTH_LAYOUTS[layout] - 1, 0) | 0, radius: num(x.radius, 0, 50, 0), border: num(x.border, 0, 200, 0), borderColor: col(x.borderColor, '#ffffff') });
+    else if (x.type === 'text') Object.assign(el, {
+      text: String(x.text ?? '').slice(0, 1000), font: String(x.font || '').slice(0, 120), size: num(x.size, 4, 1000, 60), color: col(x.color, '#222222'), bold: !!x.bold, italic: !!x.italic,
+      align: ['left', 'center', 'right'].includes(x.align) ? x.align : 'center', stroke: col(x.stroke, '#ffffff'), strokeW: num(x.strokeW, 0, 100, 0), shadow: !!x.shadow,
+    });
+    else if (x.type === 'emoji') el.char = String(x.char || '').slice(0, 16);
+    else if (x.type === 'image') { el.asset = asset(x.asset); if (!el.asset) continue; } else throw bad('Ismeretlen elem a képterven.');
+    els.push(el);
+  }
+  return { bg: col(d.bg, '#ffffff'), bgAsset: asset(d.bgAsset), elements: els };
+}
+const boothAssetIds = (ds) => [...new Set(Object.values(ds || {}).flatMap((d) => [d.bgAsset, ...d.elements.map((x) => x.asset)]).filter(Boolean))];
+/** A képtípus a fájl eleje alapján (a küldött típusban nem bízunk). */
+function imageType(b) {
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+/** A vendégeknek mutatott címek alapja, ha a szerveren be van állítva (különben az automata böngészőjének címe). */
+const fixedBase = () => (process.env.APP_URL || process.env.DOMAIN ? appUrl({ headers: {} }) : null);
+
+async function boothBundle(e) {
+  const [devs, n] = await Promise.all([
+    db.q('SELECT * FROM booth_devices WHERE event_id=$1 ORDER BY id', [e.id]),
+    db.one('SELECT COUNT(*)::int AS c, COALESCE(SUM(size),0)::bigint AS s FROM event_files WHERE event_id=$1 AND booth_op IS NOT NULL', [e.id]),
+  ]);
+  return {
+    token: e.booth_token, cfg: boothCfg(e), designs: e.booth_designs || null, base: fixedBase(), count: Number(n.c), size: Number(n.s), max: EVENT_FILES_MAX,
+    devs: devs.map((d) => ({ id: d.id, cams: d.cams || [], cam: d.cam, now: d.cam_now, pending: Number(d.pending), note: d.note, seen: ms(d.seen_at), live: Date.now() - ms(d.seen_at) < 30_000 })),
+  };
+}
+
+// --- admin
+R('POST', '/api/events/:eid/booth/token', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'szelfi');
+  const had = await db.one('SELECT booth_token, anonymized FROM events WHERE id=$1', [eid]);
+  if (had.anonymized) throw bad('Az esemény adatai már anonimizálva vannak, új automatalink nem hozható létre.');
+  const token = randomCode(10);
+  await db.run('UPDATE events SET booth_token=$2, booth_owner_id=$3 WHERE id=$1', [eid, token, ctx.user.id]);
+  await db.run('DELETE FROM booth_devices WHERE event_id=$1', [eid]);
+  await log(db, eid, ctx.user.name, had.booth_token ? 'Szelfi-automata link újragenerálva (a régi link megszűnt)' : 'Szelfi-automata link létrehozva');
+  return { token };
+});
+R('DELETE', '/api/events/:eid/booth/token', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'szelfi');
+  await db.run('UPDATE events SET booth_token=NULL WHERE id=$1', [eid]);
+  await db.run('DELETE FROM booth_devices WHERE event_id=$1', [eid]);
+  await log(db, eid, ctx.user.name, 'Szelfi-automata link megszüntetve');
+  return { ok: true };
+});
+R('PATCH', '/api/events/:eid/booth', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'szelfi');
+  const o = boothCfgInput(ctx.body);
+  let designs = null;
+  if (ctx.body.designs !== undefined) {
+    designs = {};
+    for (const l of Object.keys(BOOTH_LAYOUTS)) designs[l] = boothDesignInput(l, (ctx.body.designs || {})[l]);
+  }
+  if (!designs && !Object.keys(o).length) return { ok: true };
+  await db.run('UPDATE events SET booth_cfg = booth_cfg || $2::jsonb, booth_designs = COALESCE($3::jsonb, booth_designs) WHERE id=$1', [eid, JSON.stringify(o), designs ? JSON.stringify(designs) : null]);
+  // a már nem használt hátterek, logók törlése; egy napig megmaradnak, mert egy másik nyitott tervező még hivatkozhat rájuk
+  if (designs) await db.run(`DELETE FROM booth_assets WHERE event_id=$1 AND created_at < now() - interval '1 day' AND NOT (id = ANY($2::text[]))`, [eid, boothAssetIds(designs)]);
+  await log(db, eid, ctx.user.name, designs ? 'Szelfi-automata: képterv módosítva' : 'Szelfi-automata: beállítás módosítva');
+  return { ok: true };
+});
+/** Egy automata (gép) kamerájának kiválasztása, illetve próbanyomtatás kérése. */
+R('PATCH', '/api/events/:eid/booth/devices/:dev', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'szelfi');
+  const b = ctx.body, dev = String(ctx.params.dev).slice(0, 40);
+  let n = 0;
+  if (b.cam !== undefined) n = await db.run('UPDATE booth_devices SET cam=$3 WHERE event_id=$1 AND id=$2', [eid, dev, b.cam ? str(b.cam, 'kamera', { max: 200 }) : null]);
+  if (b.print) n = await db.run('UPDATE booth_devices SET print_at=now() WHERE event_id=$1 AND id=$2', [eid, dev]);
+  if (!n) throw notFound('automata');
+  return { ok: true };
+});
+R('POST', '/api/events/:eid/booth/assets', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'szelfi');
+  const mime = ctx.raw && imageType(ctx.raw);
+  if (!mime) throw bad('Csak PNG, JPG vagy WebP kép tölthető fel.');
+  const used = Number((await db.one('SELECT COALESCE(SUM(length(data)),0)::bigint AS s FROM booth_assets WHERE event_id=$1', [eid])).s);
+  if (used + ctx.raw.length > BOOTH_ASSETS_MAX) throw bad('Túl sok kép van a tervekhez feltöltve (80 MB). Mentsd a tervet a felesleges képek nélkül, és próbáld újra holnap.');
+  const aid = newToken();
+  await db.run('INSERT INTO booth_assets (event_id, id, mime, data) VALUES ($1,$2,$3,$4)', [eid, aid, mime, ctx.raw]);
+  return { id: aid };
+}, { raw: BOOTH_ASSET_MAX });
+async function sendAsset(ctx, eid) {
+  const a = await db.one('SELECT mime, data FROM booth_assets WHERE event_id=$1 AND id=$2', [eid, String(ctx.params.aid).slice(0, 64)]);
+  if (!a) throw notFound('kép');
+  // a kép azonosítóhoz tartozó tartalom sosem változik
+  ctx.res.writeHead(200, { 'Content-Type': a.mime, 'Content-Length': a.data.length, 'Cache-Control': 'private, max-age=86400', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+  ctx.res.end(a.data);
+}
+R('GET', '/api/events/:eid/booth/assets/:aid', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'szelfi');
+  return sendAsset(ctx, eid);
+});
+
+// --- az automata (nyilvános, a titkos linkkel)
+/** A kézzel beírt kód kis- és nagybetűvel, kötőjellel vagy anélkül is jó. */
+async function boothOf(ctx) {
+  ctx.limit('booth', 400, 60_000);
+  const tok = String(ctx.params.token).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
+  const e = tok ? await db.one('SELECT * FROM events WHERE booth_token=$1', [tok]) : null;
+  if (!e) throw new HttpError(404, 'Ez az automatalink megszűnt vagy hibás. Kérj újat a szervezőktől.');
+  if (e.anonymized || (e.features_off || []).includes('szelfi')) throw new HttpError(404, 'A szelfi-automata ennél az eseménynél ki van kapcsolva.');
+  return e;
+}
+R('POST', '/api/booth/:token/ping', 'public', async (ctx) => {
+  const e = await boothOf(ctx), b = ctx.body;
+  const dev = devOf(b.dev);
+  if (!dev) throw bad('Hiányzik az eszköz azonosítója.');
+  const cams = (Array.isArray(b.cams) ? b.cams : []).slice(0, 20).map((c) => String(c).slice(0, 200)).filter(Boolean);
+  const n = Number(b.pending), pending = Number.isInteger(n) && n > 0 ? Math.min(n, 100000) : 0;
+  if (!(await db.one('SELECT 1 AS x FROM booth_devices WHERE event_id=$1 AND id=$2', [e.id, dev]))
+    && Number((await db.one('SELECT COUNT(*)::int AS c FROM booth_devices WHERE event_id=$1', [e.id])).c) >= 50) throw new HttpError(429, 'Túl sok gép nyitotta meg ezt a linket.');
+  const d = await db.one(`INSERT INTO booth_devices (event_id, id, cams, cam_now, pending, note) VALUES ($1,$2,$3::jsonb,$4,$5,$6)
+    ON CONFLICT (event_id, id) DO UPDATE SET cams=EXCLUDED.cams, cam_now=EXCLUDED.cam_now, pending=EXCLUDED.pending, note=EXCLUDED.note, seen_at=now() RETURNING cam, print_at`,
+  [e.id, dev, JSON.stringify(cams), String(b.cam || '').slice(0, 200), pending, String(b.note || '').slice(0, 300)]);
+  return { ev: String(e.id), name: e.name, cfg: boothCfg(e), designs: e.booth_designs || null, cam: d.cam, print: ms(d.print_at) };
+});
+R('GET', '/api/booth/:token/assets/:aid', 'public', async (ctx) => sendAsset(ctx, (await boothOf(ctx)).id));
+/** A „Szelfik” mappa; ha még nincs (vagy törölték), létrejön. A hívó az esemény sorát már zárolta. */
+async function boothFolder(t, e) {
+  if (e.booth_folder_id) return e.booth_folder_id;
+  let f = await t.one('SELECT id FROM file_folders WHERE event_id=$1 AND parent_id IS NULL AND lower(name)=lower($2) ORDER BY id LIMIT 1', [e.id, BOOTH_FOLDER]);
+  if (!f) {
+    const u = e.booth_owner_id ? await t.one('SELECT id, name FROM users WHERE id=$1', [e.booth_owner_id]) : null;
+    f = await t.one('INSERT INTO file_folders (event_id, parent_id, name, owner_id, owner_name) VALUES ($1,NULL,$2,$3,$4) RETURNING id', [e.id, BOOTH_FOLDER, u ? u.id : null, u ? u.name : BOOTH_BY]);
+    await log(t, e.id, BOOTH_BY, `Mappa létrehozva: ${BOOTH_FOLDER}`);
+  }
+  await t.run('UPDATE events SET booth_folder_id=$2 WHERE id=$1', [e.id, f.id]);
+  return f.id;
+}
+R('POST', '/api/booth/:token/photos', 'public', async (ctx) => {
+  const buf = ctx.raw, op = String(ctx.query.get('op') || ''), share = ctx.query.get('share') === '1';
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(op)) throw bad('Hiányzik a kép azonosítója.');
+  if (!buf || imageType(buf) !== 'image/jpeg') throw bad('Csak JPG kép küldhető.');
+  const name = (cleanName(ctx.query.get('name')).replace(/\.jpe?g$/i, '').slice(0, 120) || 'szelfi') + '.jpg';
+  const f = await db.tx(async (t) => {
+    // az esemény sorának zárolásával két egyszerre érkező kép sem nyit két mappát, és nem lépi túl a keretet
+    const e = await t.one('SELECT id, booth_folder_id, booth_owner_id FROM events WHERE id=$1 FOR UPDATE', [ctx.booth.id]);
+    const old = await t.one('SELECT id, share_token FROM event_files WHERE event_id=$1 AND booth_op=$2', [e.id, op]);
+    if (old) return old; // újraküldött kép: már megvan
+    const used = Number((await t.one('SELECT COALESCE(SUM(size),0)::bigint AS s FROM event_files WHERE event_id=$1', [e.id])).s);
+    if (used + buf.length > EVENT_FILES_MAX) throw new HttpError(507, 'Betelt az esemény fájltára (500 MB).');
+    return t.one(`INSERT INTO event_files (event_id, folder_id, name, mime, size, data, uploaded_by, booth_op, share_token) VALUES ($1,$2,$3,'image/jpeg',$4,$5,$6,$7,$8) RETURNING id, share_token`,
+      [e.id, await boothFolder(t, e), name, buf.length, buf, BOOTH_BY, op, share ? newToken() : null]);
+  });
+  // a képek egyenként nem kerülnek a naplóba: egy este több száz is készülhet
+  if (!f.share_token) return { id: String(f.id) };
+  const url = `${appUrl(ctx.req)}/szelfi/${f.share_token}`;
+  return { id: String(f.id), url, qr: await QRCode.toDataURL(url, { margin: 2, width: 480, errorCorrectionLevel: 'M' }) };
+}, { raw: BOOTH_PHOTO_MAX, pre: async (ctx) => { ctx.booth = await boothOf(ctx); } });
+
+// --- a vendég képe (a QR-kód ide vezet)
+async function selfieOf(ctx, cols) {
+  ctx.limit('selfie', 1200, 60_000); // a helyszíni wifin sok vendég egy címről jön
+  const s = await db.one(`SELECT ${cols} FROM event_files f JOIN events e ON e.id=f.event_id WHERE f.share_token=$1`, [String(ctx.params.share).slice(0, 64)]);
+  if (!s) throw new HttpError(404, 'Ez a kép már nem érhető el.');
+  return s;
+}
+R('GET', '/api/selfie/:share', 'public', async (ctx) => {
+  const s = await selfieOf(ctx, 'e.name, e.event_date, (e.event_date + e.gdpr_days)::date AS until, f.name AS file');
+  return { event: s.name, date: isoDate(s.event_date), until: isoDate(s.until), file: s.file };
+});
+R('GET', '/api/selfie/:share/kep', 'public', async (ctx) => {
+  const s = await selfieOf(ctx, 'f.data');
+  ctx.res.writeHead(200, {
+    'Content-Type': 'image/jpeg', 'Content-Length': s.data.length, 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex',
+    'Content-Disposition': `${ctx.query.get('dl') === '1' ? 'attachment' : 'inline'}; filename="szelfi.jpg"`, 'Content-Security-Policy': "default-src 'none'; sandbox",
+  });
+  ctx.res.end(s.data);
+});
+
 // ---------------------------------------------------------------- ruhatár
 // A fogasszám a vendég belépőjéhez kötődik: leadáskor beolvassák a QR-kódot és beírják a fogas számát,
 // kiadáskor újra beolvassák, és a rendszer megmondja, melyik fogason van. Kiadás után a szám újra kiadható.
@@ -1782,7 +2024,7 @@ async function ensureAdmin() {
   console.log(`Első adminisztrátor létrehozva: ${email}`);
 }
 function startJobs() {
-  const run = () => Promise.all([autoAnonymize(), db.run('DELETE FROM sessions WHERE expires_at < now()'), db.run(`DELETE FROM screen_pairs WHERE seen_at < now() - interval '2 days'`)]).catch((e) => console.error('Háttérfeladat hiba:', e.message));
+  const run = () => Promise.all([autoAnonymize(), db.run('DELETE FROM sessions WHERE expires_at < now()'), db.run(`DELETE FROM screen_pairs WHERE seen_at < now() - interval '2 days'`), db.run(`DELETE FROM booth_devices WHERE seen_at < now() - interval '30 days'`)]).catch((e) => console.error('Háttérfeladat hiba:', e.message));
   run();
   return setInterval(run, 60 * 60 * 1000);
 }

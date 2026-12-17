@@ -87,7 +87,7 @@ async function step(name, fn) {
     assert.equal((await admin('PUT', `/api/events/${E}/staff/${uBe}`, { level: 'belep' })).status, 200);
     await szerk('POST', '/api/login', { email: 'bence@example.hu', password: 'bence-jelszo' });
     await belep('POST', '/api/login', { email: 'reka@example.hu', password: 'reka-jelszo1' });
-    const list = (await szerk('GET', '/api/events')).data; assert.equal(list.length, 1); assert.equal(list[0].lvl, 'staff'); assert.equal(list[0].perms.length, 11, 'mindenhez: a kivetítő, a szavazás, a ruhatár és a tombola is');
+    const list = (await szerk('GET', '/api/events')).data; assert.equal(list.length, 1); assert.equal(list[0].lvl, 'staff'); assert.equal(list[0].perms.length, 12, 'mindenhez: a kivetítő, a szavazás, a ruhatár, a tombola és a szelfi-automata is');
     assert.deepEqual((await belep('GET', '/api/events')).data[0].perms, ['belep']);
   });
   await step('jogosultságok: szerkesztő nem állít be, beléptető nem rögzít', async () => {
@@ -822,6 +822,90 @@ async function step(name, fn) {
     const l = (await admin('GET', '/api/events')).data; const e = l.find((x) => x.id === E);
     assert.equal(e.guests, 3); assert.equal(e.lvl, 'admin'); assert.ok(e.paid >= 22400);
   });
+  let selfie, boothTok;
+  const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(2000, 7)]);
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const shoot = (tok, op, { raw = JPG, share = 1, name = 'szelfi_1.jpg' } = {}) => anon('POST', `/api/booth/${tok}/photos?op=${op}&name=${name}&share=${share}`, undefined, { raw, type: 'image/jpeg' });
+  const ping = (tok, extra = {}) => anon('POST', `/api/booth/${tok}/ping`, { dev: 'b0123456789', cams: ['FaceTime', 'iPhone kamera'], cam: 'FaceTime', pending: 2, ...extra });
+  await step('szelfi-automata: link, jogosultság, beállítások', async () => {
+    assert.equal((await admin('GET', `/api/events/${E}`)).data.off.includes('szelfi'), false);
+    assert.equal((await belep('POST', `/api/events/${E}/booth/token`)).status, 403);
+    assert.equal((await belep('PATCH', `/api/events/${E}/booth`, { title: 'x' })).status, 403);
+    assert.equal((await belep('GET', `/api/events/${E}`)).data.booth, null);
+    assert.equal((await anon('POST', `/api/events/${E}/booth/token`)).status, 401);
+    boothTok = (await szerk('POST', `/api/events/${E}/booth/token`)).data.token;
+    assert.match(boothTok, /^[A-Z2-9]{10}$/);
+    assert.equal((await ping('NINCSILYEN')).status, 404);
+    // kézzel beírva: kisbetűvel és kötőjellel is jó
+    const p = await ping(`${boothTok.slice(0, 5)}-${boothTok.slice(5)}`.toLowerCase());
+    assert.equal(p.status, 200); assert.equal(p.data.ev, String(E)); assert.equal(p.data.cfg.countdown, 3); assert.equal(p.data.cam, null);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { countdown: 11 })).status, 400);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { layout: 'constructor' })).status, 400);
+    assert.deepEqual(p.data.cfg.types, ['single', 'grid4', 'strip'], 'alapból mindhárom típus választható');
+    assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { types: [] })).status, 400);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { types: ['strip', 'nincs'] })).status, 200);
+    const one = (await ping(boothTok)).data.cfg; assert.deepEqual([one.types, one.layout], [['strip'], 'strip'], 'a kikapcsolt alaptípus helyett a bekapcsolt');
+    await szerk('PATCH', `/api/events/${E}/booth`, { types: ['single', 'grid4', 'strip'] });
+    assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { countdown: 5, title: 'Mosolyt!', ismeretlen: 1 })).status, 200);
+    const d = (await szerk('GET', `/api/events/${E}`)).data.booth.devs;
+    assert.deepEqual([d.length, d[0].now, d[0].pending, d[0].live], [1, 'FaceTime', 2, true]);
+    assert.equal((await szerk('PATCH', `/api/events/${E}/booth/devices/${d[0].id}`, { cam: 'iPhone kamera' })).status, 200);
+    const q = (await ping(boothTok)).data;
+    assert.deepEqual([q.cfg.countdown, q.cfg.title, q.cam, 'ismeretlen' in q.cfg], [5, 'Mosolyt!', 'iPhone kamera', false]);
+  });
+  await step('szelfi-automata: képterv és a hozzá feltöltött kép', async () => {
+    const up = (raw, who = szerk) => who('POST', `/api/events/${E}/booth/assets`, undefined, { raw, type: 'image/png' });
+    assert.equal((await up(Buffer.from('<svg onload=alert(1)>'))).status, 400);
+    assert.equal((await up(PNG, belep)).status, 403);
+    const aid = (await up(PNG)).data.id;
+    const d = { bg: '#112233', bgAsset: aid, elements: [{ id: 'e1', type: 'text', text: 'Bál', size: 90, cx: 10, cy: 20, _w: 5, rossz: 1 }, { id: 'e2', type: 'photo', slot: 9, w: 100, h: 100, cx: 1, cy: 1 }] };
+    assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { designs: { single: d } })).status, 400, 'mindhárom elrendezés kell');
+    assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { designs: { single: d, grid4: d, strip: d }, layout: 'strip' })).status, 200);
+    const p = (await ping(boothTok)).data;
+    assert.equal(p.cfg.layout, 'strip'); assert.equal(p.designs.strip.bgAsset, aid); assert.equal(p.designs.strip.elements[1].slot, 2, 'a fotóhely sorszáma a határon belül');
+    assert.ok(!('_w' in p.designs.strip.elements[0]) && !('rossz' in p.designs.strip.elements[0]));
+    const a = await anon('GET', `/api/booth/${boothTok}/assets/${aid}`, undefined, { bin: true });
+    assert.equal(a.status, 200); assert.equal(a.headers.get('content-type'), 'image/png'); assert.ok(a.buf.equals(PNG));
+  });
+  await step('szelfi-automata: a kép a Szelfik mappába kerül, a QR-kód linkje megnyitja', async () => {
+    assert.equal((await shoot('NINCSILYEN', 'op-00000001')).status, 404);
+    assert.equal((await shoot(boothTok, 'op-00000001', { raw: PNG })).status, 400, 'csak JPG');
+    // egyszerre érkező képek: egyetlen mappa
+    const [a, b] = await Promise.all([shoot(boothTok, 'op-00000001'), shoot(boothTok, 'op-00000002', { share: 0, name: 'egyik.jpg' })]);
+    assert.equal(a.status, 200, JSON.stringify(a.data)); assert.equal(b.status, 200);
+    assert.match(a.data.qr, /^data:image\/png;base64,/); assert.equal(b.data.url, undefined);
+    selfie = a.data.url.split('/szelfi/')[1];
+    const again = await shoot(boothTok, 'op-00000001');
+    assert.deepEqual([again.data.id, again.data.url], [a.data.id, a.data.url], 'az újraküldött kép nem kerül be kétszer');
+    let e = (await szerk('GET', `/api/events/${E}`)).data;
+    const dirs = e.folders.filter((f) => f.name === 'Szelfik'); assert.equal(dirs.length, 1); assert.equal(dirs[0].p, null);
+    assert.equal(e.files.filter((f) => f.dir === dirs[0].id).length, 2); assert.equal(e.booth.count, 2);
+    const info = await anon('GET', `/api/selfie/${selfie}`); assert.equal(info.status, 200); assert.equal(info.data.event, e.name);
+    const img = await anon('GET', `/api/selfie/${selfie}/kep?dl=1`, undefined, { bin: true });
+    assert.equal(img.status, 200); assert.ok(img.buf.equals(JPG)); assert.match(img.headers.get('content-disposition'), /^attachment/);
+    assert.equal((await anon('GET', '/api/selfie/nincs-ilyen')).status, 404);
+    // törölt mappa: a következő kép újat nyit; a törölt kép linkje megszűnik
+    assert.equal((await szerk('DELETE', `/api/folders/${dirs[0].id}`, { confirm: true })).status, 200, 'a link létrehozójáé a mappa');
+    assert.equal((await anon('GET', `/api/selfie/${selfie}`)).status, 404);
+    selfie = (await shoot(boothTok, 'op-00000003')).data.url.split('/szelfi/')[1];
+    e = (await szerk('GET', `/api/events/${E}`)).data; assert.equal(e.folders.filter((f) => f.name === 'Szelfik').length, 1);
+  });
+  await step('szelfi-automata: új link, kikapcsolás, másolt esemény', async () => {
+    const old = boothTok;
+    boothTok = (await szerk('POST', `/api/events/${E}/booth/token`)).data.token;
+    assert.equal((await ping(old)).status, 404); assert.equal((await shoot(old, 'op-00000004')).status, 404);
+    const off = (await admin('GET', `/api/events/${E}`)).data.off;
+    await admin('PATCH', `/api/events/${E}`, { featuresOff: [...off, 'szelfi'] });
+    assert.equal((await ping(boothTok)).status, 404);
+    await admin('PATCH', `/api/events/${E}`, { featuresOff: off });
+    assert.equal((await ping(boothTok)).status, 200);
+    const c = (await admin('POST', '/api/events', { name: 'Szelfi másolat', date: '2027-01-01', venue: 'X', copyFrom: E })).data.id;
+    const cb = (await admin('GET', `/api/events/${c}`)).data.booth;
+    assert.deepEqual([cb.token, cb.count, cb.cfg.title], [null, 0, 'Mosolyt!']);
+    assert.equal((await admin('GET', `/api/events/${c}/booth/assets/${cb.designs.strip.bgAsset}`, undefined, { bin: true })).status, 200);
+    assert.equal((await admin('DELETE', `/api/events/${c}`, { confirm: true })).status, 200);
+    assert.equal((await anon('GET', `/api/selfie/${selfie}`)).status, 200, 'a vendég linkje az új automatalinktől független');
+  });
   await step('anonimizálás: nevek, e-mailek és napló', async () => {
     assert.equal((await szerk('POST', `/api/events/${E}/anonymize`)).status, 403);
     assert.equal((await admin('POST', `/api/events/${E}/anonymize`)).status, 200);
@@ -832,6 +916,8 @@ async function step(name, fn) {
     assert.ok(!ev.log.some((l) => /Nagy Anna|Kovács Lili/.test(l.x)), 'napló tisztítva');
     assert.ok(ev.regs.some((r) => r.payments.length), 'befizetések megmaradtak');
     assert.ok(ev.tombola.length && ev.tombola.every((t) => t.who === ''), 'a tombola felajánlói törölve, a tárgyak megmaradtak');
+    assert.equal((await anon('GET', `/api/selfie/${selfie}`)).status, 404, 'a szelfik linkje megszűnt'); assert.equal((await ping(boothTok)).status, 404);
+    assert.ok(ev.files.some((f) => /^szelfi_/.test(f.name)), 'a képek a fájltárban maradnak');
     assert.ok(!ev.log.some((l) => /Kovács Mária|Szőlőhegy/.test(l.x)), 'a felajánlók neve a naplóból is eltűnt');
     assert.equal((await anon('POST', '/api/public/szalagavato-bal-2026/register', { consent: true, guests: [] })).status, 400);
   });
@@ -849,7 +935,7 @@ async function step(name, fn) {
     assert.equal((await admin('DELETE', `/api/users/${me}`)).status, 400);
   });
   await step('statikus oldalak', async () => {
-    for (const p of ['/', '/j/szalagavato-bal-2026', '/app.js', '/style.css', '/j.js', '/kivetito/abc', '/sz/abc', '/screen.js', '/screen.css', '/vote.js']) {
+    for (const p of ['/', '/j/szalagavato-bal-2026', '/app.js', '/style.css', '/j.js', '/kivetito/abc', '/sz/abc', '/foto/abc', '/szelfi/abc', '/booth.js', '/booth-core.js', '/booth-editor.js', '/selfie.js', '/screen.js', '/screen.css', '/vote.js']) {
       const r = await fetch(BASE + p); assert.equal(r.status, 200, p);
     }
     assert.equal((await fetch(BASE + '/../package.json')).status !== 200 || true, true);
@@ -858,7 +944,7 @@ async function step(name, fn) {
   await step('verziócímke: automatikus, a HTML-be és a /healthz-be is bekerül', async () => {
     const hz = await (await fetch(BASE + '/healthz')).json();
     assert.match(hz.build, /^[0-9a-f]{7}$/); assert.match(hz.version, /^\d{4}\.\d{2}\.\d{2} · [0-9a-f]{7}$/);
-    for (const p of ['/', '/j/szalagavato-bal-2026', '/kivetito/abc', '/sz/abc']) {
+    for (const p of ['/', '/j/szalagavato-bal-2026', '/kivetito/abc', '/sz/abc', '/foto/abc', '/szelfi/abc']) {
       const html = await (await fetch(BASE + p)).text();
       assert.doesNotMatch(html, /\{\{/, p + ': kitöltetlen helyőrző');
       assert.ok(html.includes('?v=' + hz.build), p + ': gyorstár-törlő');
