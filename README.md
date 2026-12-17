@@ -137,6 +137,8 @@ Az esemény *Fájltár* lapja úgy működik, mint egy Google Drive: mappák és
 
 **Képek.** A fájltár *Szelfik* mappájába kerülnek, és beleszámítanak az esemény 500 MB-os keretébe. A mappát átnevezheted, áthelyezheted, és a hozzáférését is beállíthatod. Ha elmegy a hálózat, a fotózás megy tovább: a képek a fotós gépen várnak, és maguktól felkerülnek, a QR-kód viszont ilyenkor nem jelenik meg. Amíg az admin lap várakozó képet jelez, ne töröld a böngésző adatait a fotós gépen.
 
+**Utólag is elküldheted.** A fájltárban a szelfik ⋯ menüjében és előnézetében a *QR-kód* gomb újra megmutatja a kép kódját, a *Küldés e-mailben* pedig levélben küldi el. A mappa tetején lévő *Szelfi küldése e-mailben* gombbal egyszerre legfeljebb 10 kép is mehet. Ehhez a segédnek Szelfi-automata vagy E-mail hozzáférés kell. Ha a képek együtt 15 MB-nál nagyobbak, a levélbe csak a letöltési linkek kerülnek.
+
 **A QR-kód linkje** a vendég képét nyitja meg, letöltés és megosztás gombbal. Addig él, amíg a képet nem törlöd, illetve amíg az esemény adatait a rendszer nem anonimizálja. Az anonimizálás az automatalinket is megszünteti; a képek a fájltárban maradnak, onnan kézzel törölheted őket.
 
 **Cím és HTTPS.** A böngésző csak HTTPS címen (vagy azon a gépen, ahol a Nyitány fut, a `localhost` címen) engedi a kamerát. A QR-kód a `.env` fájl `APP_URL` vagy `DOMAIN` címére mutat, ennek híján arra a címre, amelyen az automata meg van nyitva. `localhost` címet a vendégek telefonja nem tud megnyitni, ezért éles használathoz állíts be saját domaint (lásd: *Élő kamerás beléptetés és HTTPS*).

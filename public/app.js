@@ -1505,7 +1505,7 @@ function filesV(e) {
       : `<div class="scroll"><table class="stack ftab"><thead><tr><th>Név</th><th class="n">Méret</th><th>Tulajdonos</th><th>Időpont</th><th></th><th></th></tr></thead><tbody>${dirs.map(dirEl).join('')}${files.map(fileEl).join('')}</tbody></table></div>`;
   return `<div class="ftool"><nav class="crumbs" aria-label="Mappa">${crumbs}</nav>
 <div class="acts"><div class="chips"><button class="chip ${grid ? 'on' : ''}" data-act="fviewm" data-id="grid">Rács</button><button class="chip ${grid ? '' : 'on'}" data-act="fviewm" data-id="list">Lista</button></div>
-${here && here.share ? `<button class="ghost sm" data-act="fshare" data-id="${here.id}">Hozzáférés</button>` : ''}${ed ? `<button class="ghost sm" data-act="fnewdir">+ Új mappa</button><label class="btn sm fupb"><input type="file" id="fup" multiple hidden>Feltöltés</label>` : ''}</div></div>
+${files.some((f) => canSelfie(e, f)) ? '<button class="ghost sm" data-act="sfmail" data-id="">Szelfi küldése e-mailben</button>' : ''}${here && here.share ? `<button class="ghost sm" data-act="fshare" data-id="${here.id}">Hozzáférés</button>` : ''}${ed ? `<button class="ghost sm" data-act="fnewdir">+ Új mappa</button><label class="btn sm fupb"><input type="file" id="fup" multiple hidden>Feltöltés</label>` : ''}</div></div>
 ${here ? `<p class="sub facl">${fRestricted(e, here) ? LOCK_SVG : ''}${aclTxt(e, here)}${role === 'view' ? ' <b>Te megtekintő vagy:</b> megnyithatod és letöltheted a fájlokat, de nem módosíthatsz.' : ''}</p>` : ''}
 ${S.upl ? `<div class="fupl" role="status"><b>${h(S.upl)}</b> <span class="sub">Ne zárd be az oldalt.</span></div>` : ''}
 <div id="fdrop" class="fzone ${ed ? 'can' : ''}">${body}</div>
@@ -1557,8 +1557,35 @@ function fmenuV() {
   }
   const f = e.files.find((x) => x.id === id); if (!f) return '<p>A fájl már nem létezik.</p>';
   return `<h2 class="fmh">${fbadge(f)}${h(f.name)}</h2><p class="sub">${fsize(f.size)} · feltöltötte ${h(f.by)}, ${tm(f.t)}</p>
-<div class="fml"><button class="ghost" data-act="fview" data-id="${f.id}">${pvKind(f) ? 'Előnézet' : 'Megnyitás'}</button><a class="ghost" href="/api/files/${f.id}" download>Letöltés</a>${f.edit ? `<button class="ghost" data-act="fren" data-id="fi:${f.id}">Átnevezés…</button><button class="ghost" data-act="fmove" data-id="fi:${f.id}">Áthelyezés…</button>` : ''}${f.del ? `<button class="danger" data-act="fdel" data-id="${f.id}">Törlés</button>` : ''}</div>
+<div class="fml"><button class="ghost" data-act="fview" data-id="${f.id}">${pvKind(f) ? 'Előnézet' : 'Megnyitás'}</button>${selfieBtns(e, f, 'ghost')}<a class="ghost" href="/api/files/${f.id}" download>Letöltés</a>${f.edit ? `<button class="ghost" data-act="fren" data-id="fi:${f.id}">Átnevezés…</button><button class="ghost" data-act="fmove" data-id="fi:${f.id}">Áthelyezés…</button>` : ''}${f.del ? `<button class="danger" data-act="fdel" data-id="${f.id}">Törlés</button>` : ''}</div>
 <div class="mf"><button class="ghost" data-act="x">Bezárás</button></div>`;
+}
+// --- szelfik a fájltárban: QR-kód újra, küldés e-mailben
+const canSelfie = (e, f) => !!f && !!f.selfie && !e.anon && can(e, 'szelfi', 'email');
+const selfieBtns = (e, f, cls) => (canSelfie(e, f) ? `<button class="${cls}" data-act="sfqr" data-id="${f.id}">QR-kód</button><button class="${cls}" data-act="sfmail" data-id="${f.id}">Küldés e-mailben</button>` : '');
+function sfQrV() {
+  const d = S.sfq;
+  let local = false; try { local = isLocal(new URL(d.url).hostname); } catch (_) {}
+  return `<h2>QR-kód a képhez</h2><p class="sub">A vendég a telefonjával beolvassa, és letölti vagy megosztja a képét. A link ${dd(d.until)} napjáig működik.</p>
+${local ? '<p class="notice" style="margin:12px 0 0">A vendég telefonja ezt most nem tudná megnyitni, mert a Nyitány címe localhost. Állíts be saját domaint (a README „Szelfi-automata” része leírja).</p>' : ''}
+<div class="sfq"><img class="sfqr" src="${h(d.qr)}" alt="QR-kód a kép letöltéséhez"><img class="sfph" src="/api/files/${d.id}?inline=1" alt="A kép"></div>
+<div class="lk"><code>${h(d.url)}</code><button class="ghost sm" data-act="sfcopy">Link másolása</button></div>
+<div class="mf"><button class="ghost l" data-act="sfmail" data-id="${d.id}">Küldés e-mailben</button><button class="btn" data-act="x">Bezárás</button></div>`;
+}
+function sfMailV() {
+  const e = ev(), d = S.sfm;
+  const list = e.files.filter((f) => f.dir === d.dir && f.selfie).sort((a, b) => (d.pre.has(b.id) - d.pre.has(a.id)) || b.t - a.t);
+  const gs = [...new Map(e.regs.filter((r) => !r.cancelled).flatMap((r) => r.guests).filter((g) => g.a.email).map((g) => [g.a.email.toLowerCase(), g])).values()];
+  return `<h2>Szelfi küldése e-mailben</h2>
+${e.smtp ? '' : '<p class="notice" style="margin:12px 0 0">Az e-mail küldés nincs beállítva a szerveren (SMTP), ezért most nem küldhető levél.</p>'}
+${isLocal(location.hostname) && !(e.booth && e.booth.base) ? '<p class="notice" style="margin:12px 0 0">A Nyitányt most localhost címen használod. Ha a szerveren nincs beállítva saját domain, a levélben lévő letöltési linkek a vendégnél nem nyílnak meg, csak a csatolt képek.</p>' : ''}
+<div class="fg" style="margin-top:14px"><label><span>E-mail cím</span><input id="sfe" type="email" maxlength="200" list="sfgs" autocomplete="off" placeholder="${gs.length ? 'írd be, vagy kezdd el a vendég nevét' : 'vendeg@example.hu'}"></label>
+<label><span>Név a megszólításhoz (nem kötelező)</span><input id="sfn" maxlength="120" autocomplete="off"></label>
+<label style="grid-column:1/-1"><span>Üzenet (nem kötelező)</span><textarea id="sfx" rows="2" maxlength="1000" style="min-height:64px"></textarea></label></div>
+<datalist id="sfgs">${gs.map((g) => `<option value="${h(g.a.email)}">${h(g.n)}</option>`).join('')}</datalist>
+<p class="sub" style="margin:14px 0 8px">Melyik képek menjenek? Egy levélben legfeljebb 10.</p>
+<div class="sfl">${list.map((f) => `<label title="${h(f.name)}"><input type="checkbox" name="sff" value="${f.id}" ${d.pre.has(f.id) ? 'checked' : ''}><img src="/api/files/${f.id}?inline=1" alt="${h(f.name)}" loading="lazy" decoding="async"><small>${tm(f.t)}</small></label>`).join('')}</div>
+<p class="err" id="sferr" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="sfsend" ${e.smtp ? '' : 'disabled'}>Küldés</button></div>`;
 }
 function fnameV() {
   const d = S.fn;
@@ -1607,7 +1634,7 @@ function fpreviewV() {
   else if (k === 'text') body = S.pvText && S.pvText.id === f.id ? `<pre class="pvtxt">${h(S.pvText.t)}</pre>` : loaderV('Előnézet betöltése…', true);
   else body = `<div class="pvmsg">${fbadge(f)}<p><b>Ehhez a fájltípushoz nincs előnézet.</b></p><p class="sub">${h(f.name)} · ${fsize(f.size)}</p><a class="btn" href="/api/files/${f.id}" download>Letöltés</a></div>`;
   return `<div class="pvh"><div class="pvt">${fbadge(f)}<div><b>${h(f.name)}</b><small class="sub">${fsize(f.size)} · ${h(f.by)}, ${tm(f.t)}${list.length > 1 ? ` · ${i + 1} / ${list.length}` : ''}</small></div></div>
-<div class="pva">${list.length > 1 ? `<button class="ghost sm" data-act="fpv" data-id="${list[(i - 1 + list.length) % list.length].id}" aria-label="Előző" title="Előző (←)">‹</button><button class="ghost sm" data-act="fpv" data-id="${list[(i + 1) % list.length].id}" aria-label="Következő" title="Következő (→)">›</button>` : ''}${INLINE.includes(f.mime) ? `<a class="ghost sm" href="${src}" target="_blank" rel="noopener">Új lapon</a>` : ''}<a class="ghost sm" href="/api/files/${f.id}" download>Letöltés</a><button class="ghost sm" data-act="fmenu" data-id="fi:${f.id}">⋯</button><button class="ghost sm" data-act="x" aria-label="Bezárás">✕</button></div></div>
+<div class="pva">${list.length > 1 ? `<button class="ghost sm" data-act="fpv" data-id="${list[(i - 1 + list.length) % list.length].id}" aria-label="Előző" title="Előző (←)">‹</button><button class="ghost sm" data-act="fpv" data-id="${list[(i + 1) % list.length].id}" aria-label="Következő" title="Következő (→)">›</button>` : ''}${selfieBtns(e, f, 'ghost sm')}${INLINE.includes(f.mime) ? `<a class="ghost sm" href="${src}" target="_blank" rel="noopener">Új lapon</a>` : ''}<a class="ghost sm" href="/api/files/${f.id}" download>Letöltés</a><button class="ghost sm" data-act="fmenu" data-id="fi:${f.id}">⋯</button><button class="ghost sm" data-act="x" aria-label="Bezárás">✕</button></div></div>
 <div class="pvb pv-${k || 'none'}">${body}</div>`;
 }
 /** A szöveges és SVG előnézethez a fájlt be kell tölteni (SVG-t csak képként, blobból mutatunk, így nem futhat). */
@@ -2020,6 +2047,16 @@ async function onAct(a, id, b, x) {
       } catch (err) { return formErr('fnerr', err.message); }
       closeM(); toast(d.k === 'new' ? 'Mappa létrehozva' : 'Átnevezve'); return refresh();
     }
+    case 'sfqr': { const r = await api('POST', `/api/files/${id}/share`); S.sfq = { id, ...r }; modal(sfQrV); return; }
+    case 'sfcopy': try { await navigator.clipboard.writeText(S.sfq.url); toast('Link kimásolva'); } catch (_) { toast('A másolás nem sikerült, jelöld ki a linket kézzel'); } return;
+    case 'sfmail': { const f = id && e.files.find((x) => x.id === id); S.sfm = { dir: f ? f.dir : S.fdir, pre: new Set(f ? [f.id] : []) }; modal(sfMailV, true); $('#sfe')?.focus(); return; }
+    case 'sfsend': {
+      const files = [...document.querySelectorAll('input[name=sff]:checked')].map((x) => x.value);
+      b.disabled = true;
+      try { await api('POST', `/api/events/${e.id}/selfies/mail`, { files, email: $('#sfe').value.trim(), name: $('#sfn').value, note: $('#sfx').value }); }
+      catch (err) { b.disabled = false; return formErr('sferr', err.message); }
+      closeM(); toast(files.length > 1 ? `${files.length} kép elküldve, a levél úton van` : 'Kép elküldve, a levél úton van'); return refresh();
+    }
     case 'fmove': S.fmv = id; modal(fmoveV); return;
     case 'fmvsave': { const r = $('input[name=fmvto]:checked'); if (!r) return; const it = S.fmv; closeM(); await fMove(it, r.value || null); return; }
     case 'fshare': { const f = fdirOf(e, id); S.fsh = { id, custom: f.acl.custom, all: f.acl.all, users: { ...f.acl.users } }; modal(fshareV); return; }
@@ -2236,6 +2273,13 @@ document.addEventListener('change', async (x) => {
 document.addEventListener('input', (x) => {
   const el = x.target, e = ev();
   if (el.dataset && el.dataset.th && S.thd) { S.thd[el.dataset.th] = el.value; const pv = $('#thprev'); if (pv) pv.innerHTML = thPrev(S.thd); return; }
+  if (el.id === 'sfe') {
+    const er = $('#sferr'); if (er) er.hidden = true;
+    // a listából választott vendég neve magától kitöltődik (amíg kézzel mást nem írtak be)
+    const n = $('#sfn'), g = e.regs.flatMap((r) => r.guests).find((x) => x.a.email && x.a.email.toLowerCase() === el.value.trim().toLowerCase());
+    if (n && g && (!n.value || n.value === n.dataset.auto)) { n.value = g.n; n.dataset.auto = g.n; }
+    return;
+  }
   if (el.id === 'q') { S.q = el.value; const t = $('#rtb'); if (t) t.innerHTML = regRows(e); return; }
   if (el.id === 'pcode') { const v = el.value.replace(/\D/g, '').slice(0, 4); if (v !== el.value) el.value = v; if (v.length === 4) doPair(); return; }
   if (el.id === 'cq') { S.cq = el.value; $('#ckres').innerHTML = ckRows(e); return; }

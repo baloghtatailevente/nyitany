@@ -107,6 +107,25 @@ const SHOTS = process.env.SHOTS || '/tmp/shots';
   await phone.screenshot({ path: `${SHOTS}/szelfi-vendeg.png`, fullPage: true });
   ok('vendég: a QR-kód a képet nyitja meg, letölthető');
 
+  // --- a fájltárból: QR-kód újra és küldés e-mailben
+  await call('POST', `/api/events/${eid}/registrations`, { consent: true, guests: [{ name: 'Szabó Eszter', ticketTypeId: e.tts[0].id, answers: { email: 'eszter@example.hu', tel: '1', menu: 'Hagyományos' } }] });
+  await page.reload(); await page.click('[data-act=bthfiles]');
+  await page.click('.ftile:not(.dir) .fopen'); await page.click('.pva [data-act=sfqr]');
+  await page.waitForFunction(() => { const i = document.querySelector('.sfqr'); return i && i.naturalWidth > 0 && document.querySelector('.sfph').naturalWidth > 0; });
+  assert.equal((await page.textContent('.mp .lk code')).trim(), url, 'ugyanaz a link, mint az automatán');
+  await page.screenshot({ path: `${SHOTS}/szelfi-fajl-qr.png` });
+  await page.click('.mp [data-act=x]');
+  await page.click('[data-act=sfmail][data-id=""]');
+  await page.click('[data-act=sfsend]'); await page.waitForSelector('#sferr:not([hidden])');
+  await page.fill('#sfe', 'eszter@example.hu'); assert.equal(await page.inputValue('#sfn'), 'Szabó Eszter', 'a vendég neve magától kitöltődik');
+  await page.check('input[name=sff]'); await page.waitForTimeout(300);
+  await page.screenshot({ path: `${SHOTS}/szelfi-fajl-mail.png` });
+  await page.click('[data-act=sfsend]'); await page.waitForSelector('.toast >> text=Kép elküldve');
+  await page.waitForTimeout(500);
+  const sent = (await call('GET', '/api/events/' + eid)).sent.find((m) => m.tpl === 'szelfi'); assert.deepEqual([sent.to, sent.status], ['eszter@example.hu', 'sent']);
+  ok('fájltár: a QR-kód újra megmutatható, a kép e-mailben elküldhető');
+  await page.goto(`${BASE}/#esemeny-${eid}-szelfi`); await page.reload();
+
   // --- hálózat nélkül is megy, és később felkerül (a lap újratöltése után is megvan)
   await booth.click('#doneBtn');
   await booth.route('**/photos?*', (r) => r.abort());

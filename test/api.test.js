@@ -914,6 +914,29 @@ async function step(name, fn) {
     selfie = (await shoot(boothTok, 'op-00000003')).data.url.split('/szelfi/')[1];
     e = (await szerk('GET', `/api/events/${E}`)).data; assert.equal(e.folders.filter((f) => f.name === 'Szelfik').length, 1);
   });
+  await step('szelfik a fájltárból: QR-kód újra, küldés e-mailben', async () => {
+    await shoot(boothTok, 'op-00000010', { share: 0, name: 'kulon.jpg' });
+    const L = (await szerk('GET', `/api/events/${E}`)).data.files, S = L.filter((f) => f.selfie), other = (await admin('POST', `/api/events/${E}/files?name=terv.jpg`, undefined, { raw: JPG, type: 'image/jpeg' })).data.id;
+    const one = S.find((f) => f.name === 'szelfi_1.jpg'), two = S.find((f) => f.name === 'kulon.jpg');
+    const q = await szerk('POST', `/api/files/${one.id}/share`);
+    assert.equal(q.status, 200); assert.ok(q.data.url.endsWith('/szelfi/' + selfie), 'ugyanaz a link, mint az automatán'); assert.match(q.data.qr, /^data:image\/png/);
+    assert.equal((await szerk('POST', `/api/files/${other}/share`)).status, 400, 'más fájlhoz nem készül nyilvános link');
+    assert.equal((await belep('POST', `/api/files/${one.id}/share`)).status, 403);
+    assert.equal((await anon('POST', `/api/files/${one.id}/share`)).status, 401);
+    const M = `/api/events/${E}/selfies/mail`, ok = { files: [one.id, two.id], email: 'vendeg@example.hu', name: 'Teszt Vendég', note: '<b>Szép este volt!</b>' };
+    assert.equal((await belep('POST', M, ok)).status, 403);
+    for (const x of [{ email: 'rossz' }, { files: [] }, { files: [other] }, { files: Array.from({ length: 11 }, (_, i) => i + 1) }]) assert.equal((await szerk('POST', M, { ...ok, ...x })).status, 400, JSON.stringify(x));
+    const n = mail.__sent.length;
+    assert.equal((await szerk('POST', M, ok)).status, 200); await mail.idle();
+    assert.equal(mail.__sent.length, n + 1);
+    const m = mail.__sent.at(-1);
+    assert.equal(m.to.address, 'vendeg@example.hu'); assert.match(m.subject, /^A szelfijeid: /);
+    assert.equal(m.attachments.length, 2); assert.ok(m.attachments[0].content.equals(JPG));
+    assert.ok(m.html.includes('&lt;b&gt;Szép este volt!') && m.html.includes(q.data.url)); assert.match(m.text, /szelfi\//);
+    const e = (await admin('GET', `/api/events/${E}`)).data;
+    assert.deepEqual([e.sent[0].to, e.sent[0].status, e.sent[0].tpl], ['vendeg@example.hu', 'sent', 'szelfi']);
+    assert.ok(e.log.some((l) => l.x === '2 szelfi elküldve e-mailben') && !e.log.some((l) => /vendeg@/.test(l.x)));
+  });
   await step('szelfi-automata: új link, kikapcsolás, másolt esemény', async () => {
     const old = boothTok;
     boothTok = (await szerk('POST', `/api/events/${E}/booth/token`)).data.token;

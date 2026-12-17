@@ -250,6 +250,46 @@ async function sendNotice({ eventId, eventName, guestId = null, name, email, sub
   }]);
 }
 
+/**
+ * Szelfik egy vendégnek: a képek a levélben (mellékletként is menthetők), mindegyik alatt letöltési linkkel.
+ * Ha együtt túl nagyok egy levélhez, csak a linkek mennek. photos: [{id, name, size, url}]
+ */
+const SELFIE_ATTACH_MAX = 15 * 1024 * 1024;
+async function sendSelfies({ event, guestId = null, name, email, note, photos, until, sentBy }) {
+  const many = photos.length > 1, subject = `${many ? 'A szelfijeid' : 'A szelfid'}: ${event.name}`.replace(/[\r\n]+/g, ' ').slice(0, 300);
+  const row = await db.one(
+    `INSERT INTO emails_sent (event_id, guest_id, to_email, to_name, subject, template, sent_by)
+     VALUES ($1,$2,$3,$4,$5,'szelfi',$6) RETURNING id`, [event.id, guestId, email, name, subject, sentBy]);
+  const intro = `Kedves ${name || 'Vendégünk'}!\n\n${note ? note + '\n\n' : ''}Itt ${many ? `van a(z) ${photos.length} kép, amely` : 'a kép, amely'} a(z) ${event.name} szelfi-automatájával készült rólad.`;
+  const foot = `A letöltési ${many ? 'linkek' : 'link'} eddig működik: ${huDate(until)}.`;
+  const attach = photos.reduce((s, p) => s + Number(p.size), 0) <= SELFIE_ATTACH_MAX;
+  const box = (p, i) => `<div style="margin-top:20px;text-align:center">${attach ? `<img src="cid:szelfi${i}@nyitany" width="512" alt="Szelfi" style="display:block;width:100%;max-width:512px;height:auto;margin:0 auto 12px">` : ''}
+<a href="${esc(p.url)}" style="display:inline-block;background:#7a1f3d;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:bold">${many ? `${i + 1}. kép letöltése` : 'Kép letöltése'}</a></div>`;
+  const html = `<!doctype html><html><body style="margin:0;background:#f6eef1;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;color:#1d1318">
+<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden">
+<div style="background:#7a1f3d;color:#ffffff;padding:18px 24px;font:bold 22px Georgia,serif">${esc(event.name)}</div>
+<div style="padding:22px 24px;font-size:15px;line-height:1.6">${esc(intro).replace(/\n/g, '<br>')}
+${photos.map(box).join('')}
+<p style="margin:20px 0 0;font-size:13px;color:#6e6e6e">${esc(foot)}</p></div></div></body></html>`;
+  queue([async () => {
+    if (!transport) { await db.run(`UPDATE emails_sent SET status='failed', error=$2 WHERE id=$1`, [row.id, 'Nincs beállítva SMTP szerver (SMTP_HOST)']); return; }
+    try {
+      // a képeket csak küldéskor olvassuk be, hogy a sorban álló levelek ne foglaljanak memóriát
+      const attachments = [];
+      if (attach) for (const [i, p] of photos.entries()) {
+        const f = await db.one('SELECT data FROM event_files WHERE id=$1', [p.id]);
+        if (!f) throw new Error('A képet közben törölték.');
+        attachments.push({ filename: p.name, content: f.data, contentType: 'image/jpeg', cid: `szelfi${i}@nyitany` });
+      }
+      await transport.sendMail({ from: sender(event.name), to: { name, address: email }, subject, text: `${intro}\n\n${photos.map((p) => p.url).join('\n')}\n\n${foot}`, html, attachments });
+      await db.run(`UPDATE emails_sent SET status='sent', error=NULL WHERE id=$1`, [row.id]);
+    } catch (err) {
+      console.error('E-mail hiba:', err.message);
+      await db.run(`UPDATE emails_sent SET status='failed', error=$2 WHERE id=$1`, [row.id, String(err.message).slice(0, 500)]);
+    }
+  }]);
+}
+
 /** Visszaigazolás a várólistára feliratkozónak, az esemény sablonjával. */
 function sendWaitlist({ event, name, email, people, pos }) {
   const T = tplOf(event, 'wait');
@@ -274,4 +314,4 @@ function queue(jobs) {
 }
 const idle = () => new Promise((r) => { const t = setInterval(() => { if (!running && !pending.length) { clearInterval(t); r(); } }, 50); });
 
-module.exports = { __sent: testSent, sendTemplate, sendWelcome, sendPoll, sendNotice, sendWaitlist, tplOf, VARS, fill, vars, smtpConfigured: () => !!transport, idle };
+module.exports = { __sent: testSent, sendTemplate, sendWelcome, sendPoll, sendNotice, sendSelfies, sendWaitlist, tplOf, VARS, fill, vars, smtpConfigured: () => !!transport, idle };

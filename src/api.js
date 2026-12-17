@@ -1516,7 +1516,7 @@ const dirPath = (fa, fid) => { const p = []; for (let x = fid, n = 0; x != null 
 async function filesBundle(eid, acc) {
   const [fa, files, used, people] = await Promise.all([
     fileAccess(eid, acc),
-    db.q('SELECT id, name, mime, size, folder_id, uploaded_by, uploader_id, created_at FROM event_files WHERE event_id=$1 ORDER BY lower(name), id', [eid]),
+    db.q('SELECT id, name, mime, size, folder_id, uploaded_by, uploader_id, created_at, booth_op IS NOT NULL AS selfie FROM event_files WHERE event_id=$1 ORDER BY lower(name), id', [eid]),
     db.one('SELECT COALESCE(SUM(size),0)::bigint AS s FROM event_files WHERE event_id=$1', [eid]),
     db.q('SELECT u.id, u.name FROM event_staff s JOIN users u ON u.id=s.user_id WHERE s.event_id=$1 AND u.role <> $2 ORDER BY lower(u.name)', [eid, 'admin']),
   ]);
@@ -1532,7 +1532,7 @@ async function filesBundle(eid, acc) {
     folders,
     files: files.filter((f) => fa.role(f.folder_id) !== 'none').map((f) => {
       const r = fa.role(f.folder_id);
-      return { id: String(f.id), name: f.name, mime: f.mime, size: Number(f.size), dir: f.folder_id == null ? null : String(f.folder_id), by: f.uploaded_by, t: ms(f.created_at), edit: r === 'edit', del: canDelFile(acc, fa, f) };
+      return { id: String(f.id), name: f.name, mime: f.mime, size: Number(f.size), dir: f.folder_id == null ? null : String(f.folder_id), by: f.uploaded_by, t: ms(f.created_at), edit: r === 'edit', del: canDelFile(acc, fa, f), ...(f.selfie ? { selfie: true } : {}) };
     }),
     used: Number(used.s), people: people.map((u) => ({ id: String(u.id), name: u.name })),
   };
@@ -1937,6 +1937,43 @@ R('POST', '/api/booth/:token/photos', 'public', async (ctx) => {
   const url = `${appUrl(ctx.req)}/szelfi/${f.share_token}`;
   return { id: String(f.id), url, qr: await QRCode.toDataURL(url, { margin: 2, width: 480, errorCorrectionLevel: 'M' }) };
 }, { raw: BOOTH_PHOTO_MAX, pre: async (ctx) => { ctx.booth = await boothOf(ctx); } });
+
+// --- a fájltárból: a kész szelfi QR-kódjának újbóli megmutatása és elküldése e-mailben
+// Csak az automata képeire: ezek a vendégeknek készültek. Más fájlhoz (szerződés, forgatókönyv) nem adunk nyilvános linket.
+async function selfieShare(ctx, fileId) {
+  const { eid, f } = await fileFor(ctx.user, fileId, 'view');
+  await need(ctx.user, eid, ['szelfi', 'email']);
+  const e = await db.one('SELECT *, (event_date + gdpr_days)::date AS until FROM events WHERE id=$1', [eid]);
+  if (e.anonymized) throw bad('Az esemény adatai már anonimizálva vannak, a szelfik nem oszthatók meg.');
+  // akinek már adtunk linket, ugyanazt kapja; a külön mentett felvételek most kapnak először
+  const r = await db.one('UPDATE event_files SET share_token=COALESCE(share_token, $2) WHERE id=$1 AND booth_op IS NOT NULL RETURNING share_token', [f.id, newToken()]);
+  if (!r) throw bad('Csak a szelfi-automata képei oszthatók meg így.');
+  return { e, photo: { id: f.id, name: f.name, size: Number(f.size), url: `${appUrl(ctx.req)}/szelfi/${r.share_token}` } };
+}
+R('POST', '/api/files/:fid/share', 'user', async (ctx) => {
+  const { e, photo } = await selfieShare(ctx, id(ctx.params.fid));
+  return { url: photo.url, until: isoDate(e.until), qr: await QRCode.toDataURL(photo.url, { margin: 2, width: 720, errorCorrectionLevel: 'M' }) };
+});
+const SELFIE_MAIL_MAX = 10;
+R('POST', '/api/events/:eid/selfies/mail', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid), b = ctx.body;
+  await need(ctx.user, eid, ['szelfi', 'email']);
+  const email = str(b.email, 'e-mail cím', { min: 3, max: 200 });
+  if (!isEmail(email)) throw bad('Hibás e-mail cím.');
+  const name = str(b.name ?? '', 'név', { max: 120 }), note = str(b.note ?? '', 'üzenet', { max: 1000 });
+  const ids = [...new Set((Array.isArray(b.files) ? b.files : []).map((x) => id(x, 'fájl')))];
+  if (!ids.length) throw bad('Válassz ki legalább egy képet.');
+  if (ids.length > SELFIE_MAIL_MAX) throw bad(`Egy levélben legfeljebb ${SELFIE_MAIL_MAX} kép mehet.`);
+  if (!mail.smtpConfigured()) throw bad('Az e-mail küldés nincs beállítva a szerveren (SMTP).');
+  for (const x of ids) if (Number(await eventOf('event_files', x)) !== eid) throw notFound('fájl');
+  ctx.limit('selfiemail', 100, 10 * 60_000);
+  const photos = []; let e = null;
+  for (const x of ids) { const s = await selfieShare(ctx, x); e = s.e; photos.push(s.photo); }
+  await mail.sendSelfies({ event: e, name, email, note, photos, until: e.until, sentBy: ctx.user.name });
+  // a címzett csak az Elküldött levelek közé kerül, a naplóba nem (azt az anonimizálás nem törli)
+  await log(db, eid, ctx.user.name, `${photos.length} szelfi elküldve e-mailben`);
+  return { ok: true };
+});
 
 // --- a vendég képe (a QR-kód ide vezet)
 async function selfieOf(ctx, cols) {
