@@ -868,6 +868,29 @@ async function step(name, fn) {
     const a = await anon('GET', `/api/booth/${boothTok}/assets/${aid}`, undefined, { bin: true });
     assert.equal(a.status, 200); assert.equal(a.headers.get('content-type'), 'image/png'); assert.ok(a.buf.equals(PNG));
   });
+  await step('szelfi-automata: saját képtípusok', async () => {
+    const T = `/api/events/${E}/booth/types`, ok = { name: 'Álló hatos', paper: 'allo', shots: 6 };
+    assert.equal((await belep('POST', T, ok)).status, 403);
+    for (const x of [{ name: ' ' }, { paper: 'a4' }, { shots: 9 }, { shots: 0 }]) assert.equal((await szerk('POST', T, { ...ok, ...x })).status, 400, JSON.stringify(x));
+    const t = (await szerk('POST', T, ok)).data;
+    let p = (await ping(boothTok)).data;
+    assert.deepEqual(p.cfg.custom, [t]); assert.ok(p.cfg.types.includes(t.id), 'rögtön választható');
+    assert.ok(p.designs.strip, 'a többi terv megmarad');
+    const el = { type: 'photo', slot: 7, w: 10, h: 10, cx: 1, cy: 1 }, d = { bg: '#000000', elements: [el] }, all = { single: d, grid4: d, strip: p.designs.strip };
+    await szerk('PATCH', `/api/events/${E}/booth`, { designs: { ...all, [t.id]: d, idegen: d }, layout: t.id });
+    await szerk('PATCH', `/api/events/${E}/booth`, { designs: all }); // régebben megnyitott tervező, az új típus nélkül
+    p = (await ping(boothTok)).data;
+    assert.equal(p.cfg.layout, t.id); assert.equal(p.designs[t.id].elements[0].slot, 5); assert.ok(!('idegen' in p.designs));
+    assert.equal((await szerk('PATCH', `${T}/${t.id}`, { name: 'Hatos' })).data.name, 'Hatos');
+    await szerk('PATCH', `/api/events/${E}/booth`, { types: [t.id] });
+    assert.equal((await szerk('DELETE', `${T}/${t.id}`)).status, 400, 'az utolsó bekapcsolt típus nem törölhető');
+    await szerk('PATCH', `/api/events/${E}/booth`, { types: ['single', 'grid4', 'strip', t.id] });
+    assert.equal((await szerk('DELETE', `${T}/${t.id}`)).status, 200);
+    p = (await ping(boothTok)).data; assert.deepEqual([p.cfg.custom, p.cfg.types, p.cfg.layout, t.id in p.designs], [[], ['single', 'grid4', 'strip'], 'single', false]);
+    for (let i = 0; i < 8; i++) assert.equal((await szerk('POST', T, ok)).status, 200);
+    assert.equal((await szerk('POST', T, ok)).status, 400, 'legfeljebb 8');
+    for (const c of (await ping(boothTok)).data.cfg.custom) await szerk('DELETE', `${T}/${c.id}`);
+  });
   await step('szelfi-automata: a kép a Szelfik mappába kerül, a QR-kód linkje megnyitja', async () => {
     assert.equal((await shoot('NINCSILYEN', 'op-00000001')).status, 404);
     assert.equal((await shoot(boothTok, 'op-00000001', { raw: PNG })).status, 400, 'csak JPG');

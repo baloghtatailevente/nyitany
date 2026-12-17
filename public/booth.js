@@ -73,8 +73,9 @@ async function applyNext() {
   const n = next, old = D;
   next = null;
   const first = !old;
-  const newDesigns = first || old.ev !== n.ev || old.name !== n.name || JSON.stringify(old.designs) !== JSON.stringify(n.designs);
+  const newDesigns = first || old.ev !== n.ev || old.name !== n.name || JSON.stringify(old.cfg.custom) !== JSON.stringify(n.cfg.custom) || JSON.stringify(old.designs) !== JSON.stringify(n.designs);
   if (newDesigns || !assetsOk) {
+    B.setCustom(n.cfg.custom, true);
     const ds = newDesigns ? B.fullDesigns(n.designs, n.name) : designs;
     const ok = await B.loadAssets(ds, (id) => `${API}/assets/${encodeURIComponent(id)}`, ASSETS);
     if (state !== 'idle') { next = next || n; return; } // közben elindult egy fotózás: majd utána
@@ -307,6 +308,9 @@ function begin() {
     pic.append(cv); [t.textContent, s.textContent] = B.NAMES[l]; b.append(pic, t, s);
     return b;
   }));
+  // háromnál több típusnál kisebb kártyák, két sorban
+  const many = c.types.length > 3;
+  $('#types').classList.toggle('many', many); $('#types').classList.toggle('lots', c.types.length > 6); $('#types').style.setProperty('--cols', Math.ceil(c.types.length / 2));
   show($('#choose'));
   // egyetlen USB-s gombbal is megy: az alapértelmezett típus van kijelölve, az újabb gombnyomás elindítja
   $(`#types [data-type=${c.layout}]`).focus();

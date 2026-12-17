@@ -22,17 +22,48 @@ window.NYBOOTH = (() => {
     ['"Courier New", monospace', 'Írógép (Courier New)']
   ];
   const EMOJIS = ['🎉','🥳','🎊','🎈','🎂','🎁','❤️','💖','💕','💍','💐','🌹','🌸','👑','✨','⭐','🌟','🔥','🥂','🍾','😎','😂','😍','🤩','😘','💋','🕶️','🎩','🦄','🌈','☀️','🎄','❄️','🎅','📸','🎵'];
+  // --- saját képtípusok: a beépítettek mellé kerülnek, és utána minden rész ugyanúgy kezeli őket
+  const PAPERS = { fekvo: ['10×15 fekvő', [1800, 1200], '6in 4in'], allo: ['10×15 álló', [1200, 1800], '4in 6in'], csik: ['keskeny csík, 2 példány egy 10×15-ös lapon', [600, 1800], '4in 6in'] };
+  const BUILTIN = LAYOUTS.map((l) => l[0]);
+  /** keep: a korábban ismert típusok megmaradnak (az automatán, hogy egy épp futó fotózás alól ne tűnjön el). */
+  function setCustom(list, keep) {
+    if (!keep) for (const l of Object.keys(SIZE)) if (!BUILTIN.includes(l)) { delete SIZE[l]; delete SHOTS[l]; delete PAGE[l]; delete NAMES[l]; }
+    LAYOUTS.length = BUILTIN.length;
+    for (const c of list || []) {
+      const p = PAPERS[c.paper]; if (!p) continue;
+      SIZE[c.id] = p[1]; SHOTS[c.id] = c.shots; PAGE[c.id] = p[2];
+      NAMES[c.id] = [c.name, `${c.shots} fotó${c.paper === 'csik' ? ', két példányban' : ''}`];
+      LAYOUTS.push([c.id, `${c.name} (${c.shots} kép, ${p[0]})`]);
+    }
+  }
   const clone = (o) => JSON.parse(JSON.stringify(o, (k, v) => (k[0] === '_' ? undefined : v)));
   let uidN = 0; const uid = () => 'e' + Date.now().toString(36) + (uidN++);
 
   // --- alaptervek
+  /** Saját típusnál: a fotóhelyek egyenletes rácsban, alul hellyel a feliratnak; a hiányos utolsó sor középre kerül. */
+  function gridRects(layout) {
+    const [W, H] = SIZE[layout], n = SHOTS[layout], strip = W === 600, m = strip ? 36 : 50, gap = strip ? 20 : 24;
+    const w = W - 2 * m, hgt = H - m - (strip ? 296 : W > H ? 197 : 250);
+    let best = null;
+    for (let cols = 1; cols <= (strip ? 1 : n); cols++) {
+      const rows = Math.ceil(n / cols), cw = (w - gap * (cols - 1)) / cols, ch = (hgt - gap * (rows - 1)) / rows;
+      const fit = Math.min(cw / 4, ch / 3); // amelyikben a legnagyobb 4:3-as kép fér el
+      if (!best || fit > best.fit) best = { fit, cols, rows, cw, ch };
+    }
+    const { cols, rows, cw, ch } = best;
+    return Array.from({ length: n }, (_, k) => {
+      const r = Math.floor(k / cols), inRow = r === rows - 1 ? n - r * cols : cols, x0 = (W - inRow * cw - (inRow - 1) * gap) / 2;
+      return [x0 + (k % cols) * (cw + gap) + cw / 2, m + r * (ch + gap) + ch / 2, cw, ch].map(Math.round);
+    });
+  }
   function defaultPhotos(layout) {
     let rects;
     if (layout === 'single') rects = [[900, 515, 1700, 930]];
     else if (layout === 'grid4') {
       const cw = 838, ch = 453, xs = [50 + cw / 2, 50 + cw + 24 + cw / 2], ys = [50 + ch / 2, 50 + ch + 24 + ch / 2];
       rects = [[xs[0], ys[0], cw, ch], [xs[1], ys[0], cw, ch], [xs[0], ys[1], cw, ch], [xs[1], ys[1], cw, ch]];
-    } else rects = [0, 1, 2].map(i => [300, 36 + 238 + i * 496, 528, 476]);
+    } else if (layout === 'strip') rects = [0, 1, 2].map(i => [300, 36 + 238 + i * 496, 528, 476]);
+    else rects = gridRects(layout);
     return rects.map(([cx, cy, w, h], i) => ({ id: uid(), type: 'photo', slot: i, cx, cy, w, h, rot: 0, radius: 0, border: 0, borderColor: '#ffffff' }));
   }
   function textEl(o) {
@@ -40,15 +71,15 @@ window.NYBOOTH = (() => {
       align: 'center', stroke: '#ffffff', strokeW: 0, shadow: false, cx: 0, cy: 0, rot: 0, ...o };
   }
   function defaultDesign(layout, name) {
-    const strip = layout === 'strip', [W] = SIZE[layout], t = String(name || 'Szelfi').slice(0, 80);
+    const [W, H] = SIZE[layout], strip = W === 600, tall = !strip && H > W, t = String(name || 'Szelfi').slice(0, 80);
     // hosszú eseménynévnél kisebb betű, hogy kiférjen a lap szélességére
     const fit = (size) => Math.max(20, Math.min(size, Math.floor(W * 0.9 / (t.length * 0.6))));
     return {
       bg: '#ffffff', bgAsset: null,
       elements: [
         ...defaultPhotos(layout),
-        textEl({ text: t, bold: true, size: fit(strip ? 58 : 80), cx: W / 2, cy: strip ? 1600 : 1078 }),
-        textEl({ text: '{datum}', size: strip ? 34 : 40, color: '#555555', cx: W / 2, cy: strip ? 1690 : 1152 }),
+        textEl({ text: t, bold: true, size: fit(strip ? 58 : 80), cx: W / 2, cy: strip ? 1600 : tall ? H - 150 : 1078 }),
+        textEl({ text: '{datum}', size: strip ? 34 : 40, color: '#555555', cx: W / 2, cy: strip ? 1690 : tall ? H - 64 : 1152 }),
       ],
     };
   }
@@ -139,7 +170,7 @@ window.NYBOOTH = (() => {
     const [W, H] = SIZE[layout];
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     renderDesign(c.getContext('2d'), layout, design, (i) => shots[i] || null, false, assets);
-    if (layout !== 'strip') return c;
+    if (W !== 600) return c; // csík: két példány egymás mellett
     const out = document.createElement('canvas'); out.width = W * 2; out.height = H;
     const ctx = out.getContext('2d');
     ctx.drawImage(c, 0, 0); ctx.drawImage(c, W, 0);
@@ -188,5 +219,5 @@ window.NYBOOTH = (() => {
       soundOn(actx, name, level, at);
     } catch (_) {}
   }
-  return { soundOn, play, SIZE, SHOTS, PAGE, NAMES, LAYOUTS, FONTS, EMOJIS, clone, uid, defaultPhotos, textEl, defaultDesign, fullDesigns, loadImg, loadAssets, renderDesign, compose };
+  return { soundOn, play, PAPERS, setCustom, SIZE, SHOTS, PAGE, NAMES, LAYOUTS, FONTS, EMOJIS, clone, uid, defaultPhotos, textEl, defaultDesign, fullDesigns, loadImg, loadAssets, renderDesign, compose };
 })();

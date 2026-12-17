@@ -1,7 +1,7 @@
 'use strict';
 /* Szelfi-automata képtervezője az adminban: elrendezés, szövegek, matricák, saját képek, háttér.
    Saját rétegben, az #app-on kívül áll, így az oldal időzített újrarajzolása nem törli ki szerkesztés közben.
-   NYBOOTHED.open({ name, cfg, designs, url(id), upload(blob), save({designs}), toast }) */
+   NYBOOTHED.open({ name, layout, designs, url(id), upload(blob), save({designs}), toast }) */
 window.NYBOOTHED = (() => {
   const { SIZE, LAYOUTS, FONTS, EMOJIS, clone, uid, defaultPhotos, defaultDesign, textEl, renderDesign } = window.NYBOOTH;
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -282,7 +282,7 @@ window.NYBOOTHED = (() => {
 <button class="ghost sm" data-be="undo" title="Visszavonás (Ctrl+Z)">↶ Vissza</button><button class="ghost sm" data-be="redo" title="Újra (Ctrl+Y)">↷ Előre</button>
 <button class="ghost sm" data-be="close">Mégse</button><button class="btn sm" data-be="save">Mentés</button></div>
 <div class="bmain"><div class="bleft">
-<div class="bs"><div class="bt">Képtípus</div><select class="blay" aria-label="Képtípus">${LAYOUTS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select><p class="sub">Mindhárom típusnak külön terve van. Itt választod ki, melyiket szerkeszted.</p>
+<div class="bs"><div class="bt">Képtípus</div><select class="blay" aria-label="Képtípus">${LAYOUTS.map(([v, n]) => `<option value="${v}">${esc(n)}</option>`).join('')}</select><p class="sub">Minden típusnak külön terve van. Itt választod ki, melyiket szerkeszted.</p>
 <button class="ghost sm" data-ed="resetPhotos">Fotóhelyek alaphelyzetbe</button><button class="danger sm" data-ed="resetAll">Teljes terv alaphelyzetbe</button></div>
 <div class="bs"><div class="bt">Szöveg</div><div class="bg2"><button class="ghost sm" data-ed="addText">+ Szöveg</button><button class="ghost sm" data-ed="addDate">+ Dátum</button></div></div>
 <div class="bs"><div class="bt">Saját kép, logó</div><label class="ghost sm">Kép feltöltése<input type="file" class="bimgf" accept="image/*"></label><p class="sub">Átlátszó hátterű PNG-vel a legszebb.</p></div>
@@ -311,7 +311,7 @@ window.NYBOOTHED = (() => {
   async function open(opts) {
     if (root) return;
     O = opts; ASSETS = {}; busy = false;
-    ED.designs = window.NYBOOTH.fullDesigns(opts.designs, opts.name); ED.layout = opts.cfg.layout; ED.sel = null; ED.mode = null; ED.hist = []; ED.hidx = -1;
+    ED.designs = window.NYBOOTH.fullDesigns(opts.designs, opts.name); ED.layout = opts.layout; ED.sel = null; ED.mode = null; ED.hist = []; ED.hidx = -1;
     root = document.createElement('div'); root.id = 'boothed'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Képtervező');
     root.innerHTML = VIEW(); document.body.append(root); document.body.classList.add('bopen');
     cv = $('canvas');

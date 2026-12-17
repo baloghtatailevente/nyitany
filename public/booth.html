@@ -39,11 +39,19 @@
   .type canvas { max-width:100%; max-height:38vh; display:block; border-radius:4px; }
   .type b { font-size:clamp(20px,2.2vw,34px); }
   .type span { color:var(--muted); font-size:clamp(15px,1.4vw,22px); }
+  .type b { overflow-wrap:anywhere; }
+  .many { --pic:22vh; display:grid !important; grid-template-columns:repeat(var(--cols),minmax(0,1fr)); gap:1.4vw !important; width:min(94vw,calc(var(--cols) * 340px)); }
+  .many .type { width:auto; padding:1.6vh 1vw; gap:.8vh; border-radius:16px; }
+  .many .type .pic { height:var(--pic); } .many .type canvas { max-height:var(--pic); }
+  .many .type b { font-size:clamp(16px,1.6vw,26px); } .many .type span { font-size:clamp(13px,1.1vw,18px); }
   @media (max-aspect-ratio:1/1) {
-    #types { flex-direction:column; gap:2vh; }
-    .type { display:grid; grid-template-columns:34vw 1fr; width:86vw; padding:1.4vh 3vw; column-gap:4vw; row-gap:0; text-align:left; }
-    .type .pic { height:17vh; grid-row:1 / 3; } .type canvas { max-height:17vh; }
-    .type b { align-self:end; font-size:clamp(20px,4.4vw,40px); } .type span { align-self:start; font-size:clamp(14px,2.8vw,26px); }
+    .many { --pic:min(15vh,24vw); grid-template-columns:1fr 1fr; width:90vw; } .many .type b { font-size:clamp(15px,3vw,28px); } .many .type span { font-size:clamp(12px,2.2vw,20px); }
+    .many .type { padding:1vh 2vw; } .many ~ .big { padding:12px 34px; }
+    .many.lots { --pic:min(8vh,18vw); grid-template-columns:repeat(3,1fr); } .many.lots .type { padding:.8vh 1vw; gap:.3vh; } .many.lots b { font-size:clamp(14px,2.2vw,26px); } .many.lots span { font-size:clamp(11px,1.7vw,18px); }
+    #types:not(.many) { flex-direction:column; gap:2vh; }
+    #types:not(.many) .type { display:grid; grid-template-columns:34vw 1fr; width:86vw; padding:1.4vh 3vw; column-gap:4vw; row-gap:0; text-align:left; }
+    #types:not(.many) .pic { height:17vh; grid-row:1 / 3; } #types:not(.many) canvas { max-height:17vh; }
+    #types:not(.many) b { align-self:end; font-size:clamp(20px,4.4vw,40px); } #types:not(.many) span { align-self:start; font-size:clamp(14px,2.8vw,26px); }
   }
 
   #count { font-size:min(48vh,38vw); font-weight:900; line-height:1; }

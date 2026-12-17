@@ -1686,6 +1686,12 @@ const BOOTH_ASSETS_MAX = 80 * 1024 * 1024;
 const BOOTH_FOLDER = 'Szelfik';
 const BOOTH_BY = 'Szelfi-automata';
 const BOOTH_LAYOUTS = { single: 1, grid4: 4, strip: 3 };
+// saját képtípusok (booth_cfg.custom): [{id, name, paper, shots}]; a lapforma és a fotószám utólag nem változik, mert a terv ehhez igazodik
+const BOOTH_PAPERS = ['fekvo', 'allo', 'csik'];
+const BOOTH_CUSTOM_MAX = 8;
+const BOOTH_SHOTS_MAX = 8;
+/** Az esemény összes képtípusa: {azonosító: hány fotó}. */
+const boothLayouts = (e) => ({ ...BOOTH_LAYOUTS, ...Object.fromEntries(((e.booth_cfg || {}).custom || []).map((c) => [c.id, c.shots])) });
 const BOOTH_SOUND = ['ki', 'halk', 'kozepes', 'hangos'];
 const BOOTH_RES = ['1280x720', '1920x1080', '3840x2160'];
 const BOOTH_DEF = {
@@ -1695,19 +1701,19 @@ const BOOTH_DEF = {
   printEnabled: true, idleTimeout: 30, sound: 'kozepes', hideCursor: false, fullscreen: true,
 };
 function boothCfg(e) {
-  const c = { ...BOOTH_DEF, ...(e.booth_cfg || {}) };
+  const c = structuredClone({ ...BOOTH_DEF, custom: [], ...(e.booth_cfg || {}) }); // másolat: a hívó módosíthatja
   if (!c.types.includes(c.layout)) c.layout = c.types[0]; // az alapértelmezett típust kikapcsolták
   return c;
 }
-function boothCfgInput(b) {
+function boothCfgInput(b, layouts) {
   const o = {};
   for (const k of Object.keys(BOOTH_DEF)) {
     if (b[k] === undefined) continue;
     if (typeof BOOTH_DEF[k] === 'boolean') o[k] = !!b[k];
     else if (k === 'types') {
-      o[k] = Object.keys(BOOTH_LAYOUTS).filter((l) => Array.isArray(b[k]) && b[k].includes(l));
+      o[k] = Object.keys(layouts).filter((l) => Array.isArray(b[k]) && b[k].includes(l));
       if (!o[k].length) throw bad('Legalább egy képtípus maradjon bekapcsolva.');
-    } else if (k === 'layout') { if (!Object.hasOwn(BOOTH_LAYOUTS, b[k])) throw bad('Ismeretlen elrendezés.'); o[k] = b[k]; }
+    } else if (k === 'layout') { if (!Object.hasOwn(layouts, b[k])) throw bad('Ismeretlen elrendezés.'); o[k] = b[k]; }
     else if (k === 'res') { if (!BOOTH_RES.includes(b[k])) throw bad('Ismeretlen felbontás.'); o[k] = b[k]; }
     else if (k === 'sound') { if (!BOOTH_SOUND.includes(b[k])) throw bad('Ismeretlen hangerő.'); o[k] = b[k]; }
     else if (k === 'countdown') o[k] = int(b[k], 'visszaszámlálás (1–10 másodperc)', { min: 1, max: 10 });
@@ -1718,7 +1724,7 @@ function boothCfgInput(b) {
 }
 /** Képterv ellenőrzése: csak az ismert mezők maradnak meg, ésszerű határok között. */
 const ASSET_ID = /^[A-Za-z0-9_-]{6,40}$/;
-function boothDesignInput(layout, d) {
+function boothDesignInput(shots, d) {
   if (!d || typeof d !== 'object' || !Array.isArray(d.elements)) throw bad('Hibás képterv.');
   if (d.elements.length > 150) throw bad('Túl sok elem van a képterven (legfeljebb 150).');
   const num = (v, min, max, def) => { const n = Number(v); return v == null || !Number.isFinite(n) ? def : Math.min(max, Math.max(min, n)); };
@@ -1730,7 +1736,7 @@ function boothDesignInput(layout, d) {
     const el = { id: /^[A-Za-z0-9_-]{1,40}$/.test(String(x.id)) ? String(x.id) : 'e' + i, type: x.type, cx: num(x.cx, -5000, 5000, 0), cy: num(x.cy, -5000, 5000, 0), rot: num(x.rot, -360, 360, 0) };
     if (x.type !== 'photo') el.opacity = num(x.opacity, 0, 100, 100);
     if (x.type !== 'text') { el.w = num(x.w, 1, 8000, 100); el.h = num(x.h, 1, 8000, 100); }
-    if (x.type === 'photo') Object.assign(el, { slot: num(x.slot, 0, BOOTH_LAYOUTS[layout] - 1, 0) | 0, radius: num(x.radius, 0, 50, 0), border: num(x.border, 0, 200, 0), borderColor: col(x.borderColor, '#ffffff') });
+    if (x.type === 'photo') Object.assign(el, { slot: num(x.slot, 0, shots - 1, 0) | 0, radius: num(x.radius, 0, 50, 0), border: num(x.border, 0, 200, 0), borderColor: col(x.borderColor, '#ffffff') });
     else if (x.type === 'text') Object.assign(el, {
       text: String(x.text ?? '').slice(0, 1000), font: String(x.font || '').slice(0, 120), size: num(x.size, 4, 1000, 60), color: col(x.color, '#222222'), bold: !!x.bold, italic: !!x.italic,
       align: ['left', 'center', 'right'].includes(x.align) ? x.align : 'center', stroke: col(x.stroke, '#ffffff'), strokeW: num(x.strokeW, 0, 100, 0), shadow: !!x.shadow,
@@ -1786,11 +1792,17 @@ R('DELETE', '/api/events/:eid/booth/token', 'user', async (ctx) => {
 R('PATCH', '/api/events/:eid/booth', 'user', async (ctx) => {
   const eid = id(ctx.params.eid);
   await need(ctx.user, eid, 'szelfi');
-  const o = boothCfgInput(ctx.body);
+  const e = await db.one('SELECT booth_cfg, booth_designs FROM events WHERE id=$1', [eid]), layouts = boothLayouts(e);
+  const o = boothCfgInput(ctx.body, layouts);
   let designs = null;
   if (ctx.body.designs !== undefined) {
     designs = {};
-    for (const l of Object.keys(BOOTH_LAYOUTS)) designs[l] = boothDesignInput(l, (ctx.body.designs || {})[l]);
+    for (const [l, shots] of Object.entries(layouts)) {
+      const d = (ctx.body.designs || {})[l], old = (e.booth_designs || {})[l];
+      // a szerkesztés közben más által felvett saját típus terve megmarad
+      if (d === undefined && !BOOTH_LAYOUTS[l]) { if (old) designs[l] = old; continue; }
+      designs[l] = boothDesignInput(shots, d);
+    }
   }
   if (!designs && !Object.keys(o).length) return { ok: true };
   await db.run('UPDATE events SET booth_cfg = booth_cfg || $2::jsonb, booth_designs = COALESCE($3::jsonb, booth_designs) WHERE id=$1', [eid, JSON.stringify(o), designs ? JSON.stringify(designs) : null]);
@@ -1799,6 +1811,41 @@ R('PATCH', '/api/events/:eid/booth', 'user', async (ctx) => {
   await log(db, eid, ctx.user.name, designs ? 'Szelfi-automata: képterv módosítva' : 'Szelfi-automata: beállítás módosítva');
   return { ok: true };
 });
+/** Saját képtípus felvétele, átnevezése, törlése. fn a beállításokat módosítja, az esemény sorának zárolása mellett. */
+async function boothTypes(ctx, fn) {
+  const eid = id(ctx.params.eid);
+  await need(ctx.user, eid, 'szelfi');
+  return db.tx(async (t) => {
+    const e = await t.one('SELECT id, booth_cfg, booth_designs FROM events WHERE id=$1 FOR UPDATE', [eid]);
+    const c = boothCfg(e), designs = e.booth_designs;
+    const r = fn(c, designs);
+    await t.run('UPDATE events SET booth_cfg = booth_cfg || $2::jsonb, booth_designs=$3::jsonb WHERE id=$1', [eid, JSON.stringify({ custom: c.custom, types: c.types }), designs ? JSON.stringify(designs) : null]);
+    await log(t, eid, ctx.user.name, r.log);
+    return r.out;
+  });
+}
+const typeName = (b) => str(b.name, 'a képtípus neve', { min: 1, max: 40 });
+const typeAt = (c, tid) => { const i = c.custom.findIndex((x) => x.id === tid); if (i < 0) throw notFound('képtípus'); return i; };
+R('POST', '/api/events/:eid/booth/types', 'user', (ctx) => boothTypes(ctx, (c) => {
+  const b = ctx.body;
+  if (c.custom.length >= BOOTH_CUSTOM_MAX) throw bad(`Legfeljebb ${BOOTH_CUSTOM_MAX} saját képtípus lehet.`);
+  if (!BOOTH_PAPERS.includes(b.paper)) throw bad('Ismeretlen lapforma.');
+  const x = { id: 's' + crypto.randomBytes(5).toString('hex'), name: typeName(b), paper: b.paper, shots: int(b.shots, `fotók száma (1–${BOOTH_SHOTS_MAX})`, { min: 1, max: BOOTH_SHOTS_MAX }) };
+  c.custom.push(x); c.types.push(x.id);
+  return { out: x, log: `Szelfi-automata: saját képtípus felvéve: ${x.name}` };
+}));
+R('PATCH', '/api/events/:eid/booth/types/:tid', 'user', (ctx) => boothTypes(ctx, (c) => {
+  const x = c.custom[typeAt(c, ctx.params.tid)], old = x.name;
+  x.name = typeName(ctx.body);
+  return { out: x, log: `Szelfi-automata: képtípus átnevezve: ${old} → ${x.name}` };
+}));
+R('DELETE', '/api/events/:eid/booth/types/:tid', 'user', (ctx) => boothTypes(ctx, (c, designs) => {
+  const i = typeAt(c, ctx.params.tid), [x] = c.custom.splice(i, 1);
+  c.types = c.types.filter((l) => l !== x.id);
+  if (!c.types.length) throw bad('Ez az egyetlen bekapcsolt képtípus. Előbb kapcsolj be egy másikat.');
+  if (designs) delete designs[x.id];
+  return { out: { ok: true }, log: `Szelfi-automata: saját képtípus törölve: ${x.name}` };
+}));
 /** Egy automata (gép) kamerájának kiválasztása, illetve próbanyomtatás kérése. */
 R('PATCH', '/api/events/:eid/booth/devices/:dev', 'user', async (ctx) => {
   const eid = id(ctx.params.eid);

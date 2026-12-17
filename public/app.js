@@ -1232,9 +1232,10 @@ function boothV(e) {
   const b = e.booth;
   if (!b) return '<div class="empty">Ehhez nincs hozzáférésed.</div>';
   const c = b.cfg, B = window.NYBOOTH;
+  B.setCustom(c.custom);
   const ck = (k, t, sub) => `<label class="ck"><input type="checkbox" data-f="bth.${k}" ${c[k] ? 'checked' : ''}>${t}</label>${sub ? `<p class="sub bcks">${sub}</p>` : ''}`;
   const num = (k, t, min, max) => `<label><span>${t}</span><input type="number" min="${min}" max="${max}" data-f="bth.${k}" value="${c[k]}"></label>`;
-  const sel = (k, t, L) => `<label><span>${t}</span><select data-f="bth.${k}">${L.map(([v, n]) => `<option value="${v}" ${c[k] === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+  const sel = (k, t, L) => `<label><span>${t}</span><select data-f="bth.${k}">${L.map(([v, n]) => `<option value="${v}" ${c[k] === v ? 'selected' : ''}>${h(n)}</option>`).join('')}</select></label>`;
   const txt = (k, t) => `<label><span>${t}</span><input maxlength="200" data-f="bth.${k}" value="${h(c[k])}"></label>`;
   const dir = (e.folders || []).find((f) => !f.p && plain(f.name) === 'szelfik');
   let base = location.hostname; try { if (b.base) base = new URL(b.base).hostname; } catch (_) {}
@@ -1247,8 +1248,8 @@ function boothV(e) {
 <div class="sec"><h3>Automatalink</h3>${link}</div>
 ${b.token ? `<div class="sec" style="margin-top:28px"><h3>Fotós gépek</h3>${b.devs.length ? b.devs.map(boothDev).join('') : '<p class="sub">Még egy gép sem nyitotta meg a linket. Megnyitás után itt választhatod ki, melyik kamerát használja.</p>'}</div>` : ''}
 <div class="beallg" style="margin-top:28px"><div class="sec"><div class="sech"><h3>A kép terve</h3><button class="btn sm" data-act="bthedit">Képtervező megnyitása</button></div>
-<div class="bprev"><canvas id="bprev" role="img" aria-label="A kép tervének előnézete"></canvas></div><div class="bform"><div class="btypes" role="group" aria-label="Választható képtípusok"><span>Ezek közül választhat a vendég</span>${B.LAYOUTS.map(([v, n]) => `<label class="ck"><input type="checkbox" data-f="bth.types" value="${v}" ${c.types.includes(v) ? 'checked' : ''}>${n}</label>`).join('')}<p class="sub">${c.types.length > 1 ? 'Koppintás után az automatán megjelenik a választó, a típusok előnézetével.' : 'Egy típusnál nincs választó, koppintásra rögtön indul a fotózás.'}</p></div>${c.types.length > 1 ? sel('layout', 'Előre kijelölt típus (ezt mutatja az előnézet)', B.LAYOUTS.filter((l) => c.types.includes(l[0]))) : ''}</div></div>
-<div class="sec"><h3>Képek és megosztás</h3><div class="bform">${ck('autoSave', 'Képek mentése a Fájltár Szelfik mappájába')}${ck('showQr', 'QR-kód a kész kép mellett', c.autoSave ? 'A vendég a telefonjával beolvassa, és letölti vagy továbbküldi a képét.' : 'Csak akkor jelenik meg, ha a képek mentése be van kapcsolva.')}${ck('saveSingles', 'Az egyes felvételek mentése külön is', 'Több tárhelyet foglal: egy fotózásból akár öt fájl lesz.')}
+<div class="bprev"><canvas id="bprev" role="img" aria-label="A kép tervének előnézete"></canvas></div><div class="bform"><div class="btypes" role="group" aria-label="Választható képtípusok"><span>Ezek közül választhat a vendég</span>${B.LAYOUTS.map(([v, n]) => `<div class="btype"><label class="ck"><input type="checkbox" data-f="bth.types" value="${v}" ${c.types.includes(v) ? 'checked' : ''}>${h(n)}</label><span class="btacts"><button class="link" data-act="bthedit" data-id="${v}" aria-label="${h(n)}: terv szerkesztése">Terv</button>${c.custom.some((x) => x.id === v) ? `<button class="link" data-act="bthtedit" data-id="${v}" aria-label="${h(n)}: módosítás">Módosítás</button>` : ''}</span></div>`).join('')}${c.custom.length < 8 ? '<div><button class="ghost sm" data-act="bthtnew">+ Saját képtípus</button></div>' : '<p class="sub">Legfeljebb 8 saját képtípus lehet.</p>'}<p class="sub">${c.types.length > 1 ? 'Koppintás után az automatán megjelenik a választó, a típusok előnézetével.' : 'Egy típusnál nincs választó, koppintásra rögtön indul a fotózás.'}</p></div>${c.types.length > 1 ? sel('layout', 'Előre kijelölt típus (ezt mutatja az előnézet)', B.LAYOUTS.filter((l) => c.types.includes(l[0]))) : ''}</div></div>
+<div class="sec"><h3>Képek és megosztás</h3><div class="bform">${ck('autoSave', 'Képek mentése a Fájltár Szelfik mappájába')}${ck('showQr', 'QR-kód a kész kép mellett', c.autoSave ? 'A vendég a telefonjával beolvassa, és letölti vagy továbbküldi a képét.' : 'Csak akkor jelenik meg, ha a képek mentése be van kapcsolva.')}${ck('saveSingles', 'Az egyes felvételek mentése külön is', 'Több tárhelyet foglal: minden felvétel külön fájl lesz.')}
 <p class="sub">${b.count ? `Eddig ${b.count} kép készült.` : 'Még nem készült kép.'} Az esemény fájltárában ${used} foglalt.</p>${dir && featOn(e, 'fajl') ? `<div><button class="ghost sm" data-act="bthfiles" data-id="${dir.id}">Szelfik mappa megnyitása</button></div>` : ''}</div></div>
 <div class="sec"><h3>Fotózás</h3><div class="bform">${num('countdown', 'Visszaszámlálás (másodperc)', 1, 10)}${sel('res', 'Felbontás', B_RES)}<div class="bdevr">${sel('sound', 'Hangeffektek', B_SND)}<button class="ghost" data-act="bthsnd" ${c.sound === 'ki' ? 'disabled' : ''}>Meghallgatás</button></div>${ck('showCancel', 'Mégse gomb fotózás közben')}${ck('mirrorPreview', 'Tükrözött előnézet (mint egy tükör)')}${ck('mirrorPhoto', 'A kész kép is legyen tükrözött')}</div></div>
 <div class="sec"><h3>Nyomtatás</h3><div class="bform">${ck('printEnabled', 'Nyomtatás gomb megjelenítése', 'A fotós gépre kötött nyomtatóra küldi, 10×15-ös lapra.')}${num('idleTimeout', 'Visszatérés a kezdőképernyőre (másodperc)', 5, 600)}</div></div>
@@ -1259,8 +1260,9 @@ const bpr = { key: '', ev: '', ds: null, assets: {} };
 async function boothPrev() {
   const cv = $('#bprev'), e = ev();
   if (!cv || !e || !e.booth) return;
-  const B = window.NYBOOTH, key = e.id + e.name + JSON.stringify(e.booth.designs), l = e.booth.cfg.layout;
+  const B = window.NYBOOTH, key = e.id + e.name + JSON.stringify([e.booth.designs, e.booth.cfg.custom]), l = e.booth.cfg.layout;
   if (bpr.ev !== e.id) { bpr.ev = e.id; bpr.assets = {}; }
+  B.setCustom(e.booth.cfg.custom);
   if (bpr.key !== key) { bpr.key = key; bpr.ds = B.fullDesigns(e.booth.designs, e.name); }
   const ds = bpr.ds, store = bpr.assets, [W, H] = B.SIZE[l], s = 900 / Math.max(W, H);
   const draw = () => { cv.width = Math.round(W * s); cv.height = Math.round(H * s); const x = cv.getContext('2d'); x.scale(s, s); B.renderDesign(x, l, ds[l], () => null, false, store); };
@@ -1268,10 +1270,18 @@ async function boothPrev() {
   await B.loadAssets(ds, (a) => `/api/events/${e.id}/booth/assets/${encodeURIComponent(a)}`, store);
   if (cv.isConnected) draw();
 }
-function boothEdit(e) {
+const btNew = () => `<h2>Saját képtípus</h2><div class="fg" style="margin-top:14px"><label style="grid-column:1/-1"><span>Név (ezt látja a vendég)</span><input id="btn" maxlength="40" placeholder="például Álló hatos"></label>
+<label><span>Lapforma</span><select id="btp">${Object.entries(window.NYBOOTH.PAPERS).map(([k, p]) => `<option value="${k}">${p[0]}</option>`).join('')}</select></label>
+<label><span>Hány fotó készüljön</span><select id="bts">${[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<option ${n === 2 ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
+<p class="sub" style="margin-top:8px">A létrehozás után megnyílik a képtervező, ahol a fotóhelyeket, feliratokat és a hátteret alakíthatod. A lapforma és a fotók száma később nem módosítható.</p>
+<p class="err" id="bterr" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="bthtadd">Létrehozás</button></div>`;
+const btEdit = () => `<h2>Képtípus módosítása</h2><label style="margin-top:14px;display:block"><span>Név (ezt látja a vendég)</span><input id="btn" maxlength="40" value="${h(S.btd.name)}"></label>
+<p class="err" id="bterr" hidden></p><div class="mf"><button class="danger l" data-act="bthtdel">Törlés</button><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="bthtsave">Mentés</button></div>`;
+function boothEdit(e, layout) {
+  window.NYBOOTH.setCustom(e.booth.cfg.custom);
   const url = `/api/events/${e.id}/booth`;
   window.NYBOOTHED.open({
-    name: e.name, cfg: e.booth.cfg, designs: e.booth.designs, toast,
+    name: e.name, layout: layout || e.booth.cfg.layout, designs: e.booth.designs, toast,
     url: (a) => `${url}/assets/${encodeURIComponent(a)}`,
     upload: async (blob) => {
       let r;
@@ -1951,7 +1961,20 @@ async function onAct(a, id, b, x) {
     case 'bthprint': await api('PATCH', `/api/events/${e.id}/booth/devices/${encodeURIComponent(id)}`, { print: true }); toast('Próbanyomtatás elküldve: pár másodpercen belül elindul az automatán, ha épp nem fotóznak'); return;
     case 'bthfiles': S.tab = 'fajl'; S.fdir = id || null; return render();
     case 'bthsnd': ['tick', 'tick', 'last', 'shutter', 'done'].forEach((n, i) => window.NYBOOTH.play(n, e.booth.cfg.sound, [0, 0.6, 1.2, 1.8, 2.4][i])); return;
-    case 'bthedit': return boothEdit(e);
+    case 'bthedit': return boothEdit(e, id);
+    case 'bthtnew': modal(btNew); $('#btn')?.focus(); return;
+    case 'bthtadd': {
+      let t;
+      try { t = await api('POST', `/api/events/${e.id}/booth/types`, { name: $('#btn').value, paper: $('#btp').value, shots: Number($('#bts').value) }); }
+      catch (err) { return formErr('bterr', err.message); }
+      closeM(); await refresh(); toast('Képtípus létrehozva, a vendégek már választhatják'); return boothEdit(ev(), t.id);
+    }
+    case 'bthtedit': S.btd = e.booth.cfg.custom.find((x) => x.id === id); if (!S.btd) return; modal(btEdit); $('#btn')?.focus(); return;
+    case 'bthtsave':
+      try { await api('PATCH', `/api/events/${e.id}/booth/types/${S.btd.id}`, { name: $('#btn').value }); } catch (err) { return formErr('bterr', err.message); }
+      closeM(); toast('Mentve'); return refresh();
+    case 'bthtdel': modal(confirmV('Képtípus törlése', `Biztosan törlöd: <b>${h(S.btd.name)}</b>? A terve is törlődik, az elkészült képek megmaradnak.`, 'bthtdel-ok', 'Törlés')); return;
+    case 'bthtdel-ok': await api('DELETE', `/api/events/${e.id}/booth/types/${S.btd.id}`); closeM(); toast('Képtípus törölve'); return refresh();
     case 'tombedit': { const t = (e.tombola || []).find((x) => x.id === id); if (!t) return; S.tbd = { ...t }; modal(tbFormV); $('#tbew')?.focus(); return; }
     case 'tombsave': {
       try { await api('PUT', `/api/tombola/${S.tbd.id}`, { what: $('#tbew').value, who: $('#tbed').value, note: $('#tben').value }); }

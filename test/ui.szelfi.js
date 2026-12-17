@@ -154,6 +154,32 @@ const SHOTS = process.env.SHOTS || '/tmp/shots';
   await booth.screenshot({ path: `${SHOTS}/szelfi-valaszto-allo.png` });
   ok('típusválasztás: mindhárom, egy típusnál nincs választó, egy gombbal is megy');
 
+  // --- saját képtípus: létrehozás, terv, választás, fotózás, törlés
+  await booth.click('#chooseBack');
+  const addType = async (name, paper, shots) => {
+    await page.click('[data-act=bthtnew]'); await page.fill('#btn', name); await page.selectOption('#btp', paper); await page.selectOption('#bts', String(shots));
+    await page.click('[data-act=bthtadd]'); await page.waitForSelector('#boothed canvas');
+  };
+  await addType('Álló <b>hatos</b>', 'allo', 6);
+  assert.match(await page.locator('.blay option:checked').textContent(), /Álló <b>hatos<\/b> \(6 kép, 10×15 álló\)/);
+  await page.waitForTimeout(400); await page.screenshot({ path: `${SHOTS}/szelfi-sajat-terv.png` });
+  await page.click('#boothed [data-be=save]'); await page.waitForSelector('#boothed', { state: 'detached' });
+  await addType('Páros csík', 'csik', 2); await page.click('#boothed [data-be=close]'); await page.waitForSelector('#boothed', { state: 'detached' });
+  await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: `${SHOTS}/szelfi-sajat-admin.png`, fullPage: true });
+  await page.waitForTimeout(6000);
+  await booth.click('#idle'); assert.equal(await booth.locator('.type').count(), 5);
+  await booth.waitForTimeout(300); await booth.screenshot({ path: `${SHOTS}/szelfi-sajat-allo.png` });
+  await booth.setViewportSize({ width: 1280, height: 800 }); await booth.waitForTimeout(300); await booth.screenshot({ path: `${SHOTS}/szelfi-sajat-fekvo.png` });
+  assert.ok(await booth.evaluate(() => [...document.querySelectorAll('.type, #chooseBack')].every((x) => { const r = x.getBoundingClientRect(); return r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; })), 'minden kártya kifér');
+  await booth.click('.type:has-text("hatos")');
+  await booth.waitForSelector('#qrCode img', { timeout: 40000 }); await booth.waitForTimeout(300);
+  assert.deepEqual(await booth.evaluate(() => { const i = document.querySelector('#reviewImg'); return [i.naturalWidth, i.naturalHeight]; }), [1200, 1800]);
+  await booth.screenshot({ path: `${SHOTS}/szelfi-sajat-kesz.png` });
+  await page.click('.btype:has-text("Páros csík") [data-act=bthtedit]'); await page.click('[data-act=bthtdel]'); await page.click('[data-act=bthtdel-ok]');
+  await page.waitForSelector('.toast >> text=Képtípus törölve'); await page.waitForFunction(() => document.querySelectorAll('.btype').length === 4);
+  await booth.click('#doneBtn'); await booth.waitForTimeout(6000); await booth.click('#idle'); assert.equal(await booth.locator('.type').count(), 4);
+  ok('saját képtípus: létrehozás, terv, választás, fotózás, törlés');
+
   // --- megszüntetés (a nyitott választóból is leáll)
   await page.click('[data-act=bthoff]'); await page.click('[data-act=bthoff-ok]');
   await booth.waitForSelector('#error >> text=megszűnt', { timeout: 15000 });
