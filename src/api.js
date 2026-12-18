@@ -1938,6 +1938,33 @@ R('POST', '/api/booth/:token/photos', 'public', async (ctx) => {
   return { id: String(f.id), url, qr: await QRCode.toDataURL(url, { margin: 2, width: 480, errorCorrectionLevel: 'M' }) };
 }, { raw: BOOTH_PHOTO_MAX, pre: async (ctx) => { ctx.booth = await boothOf(ctx); } });
 
+// --- az automata zárolt felülete: a személyzet (az automata kódjával) újra megmutathatja a korábbi képek QR-kódját.
+// A külön mentett egyes felvételek nem kellenek ide, csak a kész képek (a régieket a nevükről ismerjük fel).
+const BOOTH_GALLERY = `event_id=$1 AND booth_op IS NOT NULL AND booth_op NOT LIKE 's%' AND NOT (share_token IS NULL AND name ~ '_[0-9]+\\.jpg$')`;
+R('POST', '/api/booth/:token/gallery', 'public', async (ctx) => {
+  const e = await boothOf(ctx), before = Number(ctx.body.before) || null, n = 12;
+  const rows = await db.q(`SELECT id, created_at FROM event_files WHERE ${BOOTH_GALLERY} ${before ? 'AND id < $2' : ''} ORDER BY id DESC LIMIT ${n + 1}`, before ? [e.id, before] : [e.id]);
+  return { photos: rows.slice(0, n).map((r) => ({ id: String(r.id), t: ms(r.created_at) })), more: rows.length > n };
+});
+async function boothPhoto(ctx, cols) {
+  const e = await boothOf(ctx), fid = Number(ctx.params.fid);
+  const f = Number.isSafeInteger(fid) && fid > 0 ? await db.one(`SELECT ${cols} FROM event_files WHERE ${BOOTH_GALLERY} AND id=$2`, [e.id, fid]) : null;
+  if (!f) throw new HttpError(404, 'Ez a kép már nincs meg.');
+  return f;
+}
+R('GET', '/api/booth/:token/photos/:fid', 'public', async (ctx) => {
+  const f = await boothPhoto(ctx, 'data');
+  ctx.res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': f.data.length, 'Cache-Control': 'private, max-age=3600', 'X-Robots-Tag': 'noindex', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+  ctx.res.end(f.data);
+});
+R('POST', '/api/booth/:token/photos/:fid/share', 'public', async (ctx) => {
+  const f = await boothPhoto(ctx, 'id');
+  // ha a képhez még nem volt link (pl. a QR-kód ki volt kapcsolva), most kap
+  const r = await db.one('UPDATE event_files SET share_token=COALESCE(share_token, $2) WHERE id=$1 RETURNING share_token', [f.id, newToken()]);
+  const url = `${appUrl(ctx.req)}/szelfi/${r.share_token}`;
+  return { url, qr: await QRCode.toDataURL(url, { margin: 2, width: 480, errorCorrectionLevel: 'M' }) };
+});
+
 // --- a fájltárból: a kész szelfi QR-kódjának újbóli megmutatása és elküldése e-mailben
 // Csak az automata képeire: ezek a vendégeknek készültek. Más fájlhoz (szerződés, forgatókönyv) nem adunk nyilvános linket.
 async function selfieShare(ctx, fileId) {

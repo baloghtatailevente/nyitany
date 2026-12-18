@@ -67,20 +67,48 @@
   .shown { display:flex; align-items:center; justify-content:center; gap:3vw; min-height:0; max-width:100%; }
   .shown > img { max-width:86vw; max-height:68vh; min-width:0; border-radius:6px; box-shadow:0 20px 60px rgba(0,0,0,.6); }
   .shown.withqr > img { max-width:62vw; }
-  #qrBox { width:clamp(200px,21vw,340px); flex:none; display:flex; flex-direction:column; gap:16px; align-items:center; }
-  #qrBox .code { width:100%; aspect-ratio:1; background:#fff; border-radius:12px; overflow:hidden; display:grid; place-items:center; }
-  #qrBox .code img { width:100%; height:100%; display:block; image-rendering:pixelated; }
-  #qrBox .code.wait { background:#24242b; }
-  #qrBox .spin { width:22%; aspect-ratio:1; border-radius:50%; border:5px solid rgba(255,255,255,.2); border-top-color:#fff; animation:spin 1s linear infinite; }
+  #qrBox, .qrbox { width:clamp(200px,21vw,340px); flex:none; display:flex; flex-direction:column; gap:16px; align-items:center; }
+  :is(#qrBox,.qrbox) .code { width:100%; aspect-ratio:1; background:#fff; border-radius:12px; overflow:hidden; display:grid; place-items:center; }
+  :is(#qrBox,.qrbox) .code img { width:100%; height:100%; display:block; image-rendering:pixelated; }
+  :is(#qrBox,.qrbox) .code.wait { background:#24242b; }
+  :is(#qrBox,.qrbox) .spin { width:22%; aspect-ratio:1; border-radius:50%; border:5px solid rgba(255,255,255,.2); border-top-color:#fff; animation:spin 1s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
-  #qrBox p { font-size:clamp(16px,1.5vw,24px); line-height:1.35; }
-  @media (max-aspect-ratio:1/1) { .shown { flex-direction:column; } .shown.withqr > img { max-width:90vw; max-height:44vh; } #qrBox { width:min(40vw,26vh); } #qrBox p { white-space:nowrap; } }
+  :is(#qrBox,.qrbox) p { font-size:clamp(16px,1.5vw,24px); line-height:1.35; }
+  @media (max-aspect-ratio:1/1) { .shown { flex-direction:column; } .shown.withqr > img { max-width:90vw; max-height:44vh; } #qrBox, .qrbox { width:min(40vw,26vh); } :is(#qrBox,.qrbox) p { white-space:nowrap; } }
   #review .btns { display:flex; gap:24px; flex-wrap:wrap; justify-content:center; }
   #review .timer { color:var(--muted); font-size:18px; }
   button.big { font:inherit; font-size:clamp(22px,2.2vw,32px); font-weight:700; padding:20px 44px; border-radius:999px; border:none; cursor:pointer; background:#2a2a31; color:#fff; transition:transform .1s; }
   button.big:active { transform:scale(.96); }
   button.big.primary { background:var(--accent); }
   button.big:disabled { opacity:.6; }
+
+  /* személyzet: kódos belépés, korábbi képek QR-kódja */
+  #staffBtn { position:absolute; right:3vmin; bottom:3vmin; width:clamp(44px,5vmin,64px); aspect-ratio:1; border-radius:50%; border:2px solid rgba(255,255,255,.35); background:rgba(0,0,0,.35); color:rgba(255,255,255,.75); display:grid; place-items:center; cursor:pointer; padding:0; }
+  #staffBtn svg { width:55%; height:55%; }
+  #staff { background:rgba(14,14,16,.97); padding:3vh 3vw; justify-content:flex-start; }
+  #staff h2 { font-size:clamp(26px,3vw,46px); font-weight:800; }
+  #staff .sub { color:var(--muted); font-size:clamp(15px,1.5vw,22px); margin-top:8px; }
+  #lock { display:flex; flex-direction:column; align-items:center; gap:2vh; margin:auto 0; width:min(92vw,760px); }
+  #codeIn { font:inherit; font-size:clamp(30px,4vw,56px); font-weight:800; letter-spacing:.12em; text-align:center; width:100%; padding:12px; border-radius:14px; border:3px solid var(--line); background:#000; color:#fff; text-transform:uppercase; }
+  #codeIn:focus { outline:none; border-color:var(--blue); }
+  #codeErr { color:var(--accent); font-size:clamp(16px,1.6vw,24px); min-height:1.4em; }
+  #keys { display:grid; grid-template-columns:repeat(9,1fr); gap:8px; width:100%; }
+  #keys button { font:inherit; font-size:clamp(18px,2.2vw,32px); font-weight:700; height:clamp(44px,7vh,72px); border:none; border-radius:10px; background:#2a2a31; color:#fff; cursor:pointer; }
+  #keys button:active { background:#3b3b45; }
+  #keys .wide { grid-column:span 2; }
+  .shake { animation:shake .35s; } @keyframes shake { 25% { transform:translateX(-10px); } 75% { transform:translateX(10px); } }
+  .row { display:flex; gap:20px; flex-wrap:wrap; justify-content:center; }
+  #gal, #galOne { display:flex; flex-direction:column; gap:2vh; width:100%; height:100%; min-height:0; }
+  .ghead { display:flex; align-items:center; justify-content:space-between; gap:20px; text-align:left; }
+  .ghead button.big { padding:14px 30px; }
+  #galGrid { flex:1; min-height:0; overflow:auto; display:grid; grid-template-columns:repeat(auto-fill,minmax(clamp(150px,16vw,260px),1fr)); gap:14px; align-content:start; -webkit-overflow-scrolling:touch; }
+  #galGrid button { font:inherit; color:var(--muted); background:#1b1b20; border:2px solid transparent; border-radius:12px; padding:8px; cursor:pointer; display:flex; flex-direction:column; gap:6px; align-items:center; }
+  #galGrid button:focus { outline:none; border-color:var(--accent); }
+  #galGrid img { width:100%; aspect-ratio:4/3; object-fit:contain; background:#000; border-radius:6px; display:block; }
+  #galGrid .empty { grid-column:1/-1; color:var(--muted); font-size:22px; padding:6vh 0; }
+  #galOne .shown { flex:1; min-height:0; }
+  #galOne .shown > img { max-height:70vh; }
+  @media (max-aspect-ratio:1/1) { #galOne .shown > img { max-height:44vh; } }
 
   #error { background:var(--bg); gap:20px; padding:40px; }
   #error h2 { font-size:36px; }
@@ -108,6 +136,26 @@
 <div id="idle" class="overlay interactive hidden">
   <h1 id="idleTitle" class="shadow pulse"></h1>
   <p id="idleSub" class="shadow"></p>
+  <button id="staffBtn" aria-label="Személyzet" title="Személyzet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></button>
+</div>
+
+<div id="staff" class="overlay interactive hidden">
+  <div id="lock">
+    <h2>Személyzet</h2>
+    <p class="sub">Írd be az automata kódját. A link végén találod, a /foto/ után.</p>
+    <input id="codeIn" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="none" maxlength="24" aria-label="Az automata kódja">
+    <p id="codeErr"></p>
+    <div id="keys"></div>
+    <div class="row"><button id="lockBack" class="big">Vissza</button><button id="codeOk" class="big primary">Belépés</button></div>
+  </div>
+  <div id="gal" class="hidden">
+    <div class="ghead"><div><h2>Korábbi képek</h2><p class="sub">Koppints egy képre, és újra megjelenik a QR-kódja.</p></div><button id="galExit" class="big">Kilépés</button></div>
+    <div id="galGrid"></div>
+  </div>
+  <div id="galOne" class="hidden">
+    <div class="shown withqr"><img id="oneImg" alt="A kiválasztott kép"><div class="qrbox"><div class="code wait" id="oneQr"><div class="spin"></div></div><p id="oneTxt"></p></div></div>
+    <div class="row"><button id="oneBack" class="big primary">‹ Vissza a képekhez</button></div>
+  </div>
 </div>
 
 <div id="choose" class="overlay interactive hidden">

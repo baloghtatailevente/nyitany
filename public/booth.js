@@ -35,7 +35,7 @@ let next = null;           // a frissebb válasz, ami a kezdőképernyőre vár
 let designs = null;
 const ASSETS = {};
 let assetsOk = true, printSeen = null, gone = false;
-// state: idle (kezdőképernyő), choose (típusválasztás), shooting, review
+// state: idle (kezdőképernyő), choose (típusválasztás), shooting, review, staff (személyzet, kóddal)
 let state = 'idle', lastLayout = null, chooseT = null, lastUrl = null, reviewTimer = null, sessionId = 0, curOp = null;
 const cfg = () => D.cfg;
 
@@ -63,6 +63,7 @@ async function ping() {
     if (e.status === 404) {
       gone = true;
       if (state === 'choose') leaveChoose();
+      if (state === 'staff') leaveStaff();
       if (state === 'idle') { stopCamera(); error('Az automata nem érhető el', e.message); }
     } else if (!D) error('Nincs kapcsolat a szerverrel', 'Ellenőrizd a hálózatot. Az oldal magától újrapróbálja.');
   } finally { pinging = false; }
@@ -233,7 +234,7 @@ async function saveShots(comp, shots, op, c) {
   try {
     await enqueue({ op, name: `szelfi_${st}.jpg`, share: !!c.showQr }, await toBlob(comp));
     flush();
-    if (c.saveSingles) for (let i = 0; i < shots.length; i++) await enqueue({ op: rnd('p'), name: `szelfi_${st}_${i + 1}.jpg`, share: false }, await toBlob(shots[i]));
+    if (c.saveSingles) for (let i = 0; i < shots.length; i++) await enqueue({ op: rnd('s'), name: `szelfi_${st}_${i + 1}.jpg`, share: false }, await toBlob(shots[i]));
     flush();
   } catch (_) { toast('A képet nem sikerült elmenteni.'); if (op === curOp) qrFailed(); }
 }
@@ -379,6 +380,113 @@ async function testPrint() {
   window.print();
 }
 
+// ------------------------------------------------------------------ személyzet
+// A kezdőképernyő sarkában lévő fejecskével, az automata kódjával (ami a link végén is áll) lehet belépni,
+// és újra megmutatni a korábbi képek QR-kódját. Egy idő után magától visszazár.
+const norm = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+const STAFF_IDLE = 90;
+let staffT = null, staffLeft = 0, wrong = 0, lockedUntil = 0, galNext = null, galLoading = false, oneSeq = 0;
+const KEYS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+$('#keys').replaceChildren(...[...KEYS, '⌫'].map((k) => {
+  const b = document.createElement('button'); b.textContent = k; b.dataset.k = k === '⌫' ? 'del' : k;
+  if (k === '⌫') { b.className = 'wide'; b.setAttribute('aria-label', 'Törlés'); }
+  return b;
+}));
+function fmtCode() {
+  const el = $('#codeIn'), v = norm(el.value).slice(0, 20);
+  el.value = v.length > 5 && v.length <= 10 ? v.slice(0, 5) + '-' + v.slice(5) : v;
+}
+function staffTick() { staffLeft = STAFF_IDLE; }
+function openStaff(e) {
+  if (e) e.stopPropagation();
+  if (state !== 'idle') return;
+  state = 'staff'; hide($('#idle'));
+  $('#codeIn').value = ''; $('#codeErr').textContent = '';
+  show($('#lock')); hide($('#gal')); hide($('#galOne')); show($('#staff'));
+  $('#codeIn').focus();
+  staffTick(); clearInterval(staffT);
+  staffT = setInterval(() => { if (--staffLeft <= 0) leaveStaff(); }, 1000);
+}
+function leaveStaff() {
+  if (state !== 'staff') return;
+  clearInterval(staffT); oneSeq++;
+  hide($('#staff'));
+  // a vendégek képei ne maradjanak a lapon
+  $('#galGrid').replaceChildren(); $('#oneImg').removeAttribute('src'); $('#oneQr').replaceChildren();
+  if (document.activeElement) document.activeElement.blur();
+  state = 'idle'; show($('#idle'));
+  applyNext();
+}
+function tryCode() {
+  const err = $('#codeErr'), inp = $('#codeIn');
+  if (Date.now() < lockedUntil) { err.textContent = `Túl sok hibás próbálkozás. Várj ${Math.ceil((lockedUntil - Date.now()) / 1000)} másodpercet.`; return; }
+  if (!norm(inp.value)) { err.textContent = 'Írd be a kódot.'; return; }
+  if (norm(inp.value) !== norm(token)) {
+    if (++wrong >= 5) { wrong = 0; lockedUntil = Date.now() + 30000; }
+    err.textContent = 'Ez nem az automata kódja.'; inp.value = '';
+    inp.classList.remove('shake'); void inp.offsetWidth; inp.classList.add('shake');
+    return;
+  }
+  wrong = 0; inp.value = ''; err.textContent = '';
+  hide($('#lock')); show($('#gal'));
+  $('#galGrid').replaceChildren(); galNext = null;
+  loadGallery();
+}
+const hhmm = (t) => { const d = new Date(t), p = (n) => String(n).padStart(2, '0'); return `${d.getMonth() + 1}.${p(d.getDate())}. ${p(d.getHours())}:${p(d.getMinutes())}`; };
+async function loadGallery() {
+  if (galLoading) return;
+  galLoading = true;
+  const grid = $('#galGrid'), more = $('#galMore');
+  if (more) more.remove();
+  try {
+    const d = await call('/gallery', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ before: galNext }) });
+    if (state !== 'staff') return;
+    grid.append(...d.photos.map((p) => {
+      const b = document.createElement('button'), im = new Image(), s = document.createElement('span');
+      b.dataset.id = p.id; im.loading = 'lazy'; im.decoding = 'async'; im.alt = 'Szelfi'; im.src = `${API}/photos/${p.id}`; s.textContent = hhmm(p.t);
+      b.append(im, s); return b;
+    }));
+    galNext = d.photos.length ? d.photos[d.photos.length - 1].id : null;
+    if (!grid.children.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'Még nem készült kép, vagy a hálózat miatt még nem került fel.'; grid.append(p); }
+    if (d.more) { const b = document.createElement('button'); b.id = 'galMore'; b.className = 'big'; b.style.gridColumn = '1/-1'; b.textContent = 'Több kép'; grid.append(b); }
+  } catch (e) {
+    if (state === 'staff') toast(e.status ? e.message : 'Nincs kapcsolat a szerverrel.', 4000);
+  } finally { galLoading = false; }
+}
+async function openOne(fid) {
+  const my = ++oneSeq;
+  hide($('#gal')); show($('#galOne'));
+  $('#oneImg').src = `${API}/photos/${fid}`;
+  $('#oneQr').className = 'code wait'; $('#oneQr').innerHTML = '<div class="spin"></div>'; $('#oneTxt').textContent = 'Készül a QR-kód…';
+  try {
+    const d = await call(`/photos/${encodeURIComponent(fid)}/share`);
+    if (my !== oneSeq) return;
+    const im = new Image(); im.alt = 'QR-kód a kép letöltéséhez'; im.src = d.qr;
+    $('#oneQr').className = 'code'; $('#oneQr').replaceChildren(im); $('#oneTxt').textContent = QR_TXT;
+  } catch (e) {
+    if (my !== oneSeq) return;
+    $('#oneQr').className = 'code wait'; $('#oneQr').textContent = ''; $('#oneTxt').textContent = e.status ? e.message : 'Nincs kapcsolat, próbáld újra.';
+  }
+}
+function backToGal() { oneSeq++; hide($('#galOne')); $('#oneImg').removeAttribute('src'); show($('#gal')); }
+$('#staffBtn').addEventListener('click', openStaff);
+$('#staff').addEventListener('pointerdown', staffTick, true);
+$('#keys').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-k]'); if (!b) return;
+  const inp = $('#codeIn');
+  inp.value = b.dataset.k === 'del' ? norm(inp.value).slice(0, -1) : inp.value + b.dataset.k;
+  fmtCode(); $('#codeErr').textContent = '';
+});
+$('#codeIn').addEventListener('input', () => { fmtCode(); $('#codeErr').textContent = ''; });
+$('#codeOk').addEventListener('click', tryCode);
+$('#lockBack').addEventListener('click', leaveStaff);
+$('#galExit').addEventListener('click', leaveStaff);
+$('#oneBack').addEventListener('click', backToGal);
+$('#galGrid').addEventListener('click', (e) => {
+  if (e.target.closest('#galMore')) return loadGallery();
+  const b = e.target.closest('[data-id]'); if (b) openOne(b.dataset.id);
+});
+
 $('#idle').addEventListener('click', begin);
 $('#types').addEventListener('click', (e) => { const b = e.target.closest('[data-type]'); if (b) choose(b.dataset.type); });
 $('#chooseBack').addEventListener('click', chooseBack);
@@ -401,6 +509,12 @@ document.addEventListener('keydown', (e) => {
   const k = e.key;
   // a gombon lévő Enter/Szóköz a gombot nyomja meg, ne indítson el mellette mást is
   if ((k === ' ' || k === 'Enter') && e.target.closest && e.target.closest('button')) { if (e.repeat) e.preventDefault(); return; }
+  if (state === 'staff') {
+    staffTick();
+    if (k === 'Escape') { e.preventDefault(); if (!$('#galOne').classList.contains('hidden')) backToGal(); else leaveStaff(); }
+    else if (k === 'Enter' && !$('#lock').classList.contains('hidden')) { e.preventDefault(); tryCode(); }
+    return;
+  }
   if (state === 'shooting' && cfg().showCancel && (k === 'Escape' || k === 'Backspace')) { e.preventDefault(); cancelSession(); }
   else if (state === 'idle' && (k === ' ' || k === 'Enter')) { e.preventDefault(); if (!e.repeat) begin(); }
   else if (state === 'choose') {

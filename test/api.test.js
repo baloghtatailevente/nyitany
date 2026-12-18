@@ -937,6 +937,27 @@ async function step(name, fn) {
     assert.deepEqual([e.sent[0].to, e.sent[0].status, e.sent[0].tpl], ['vendeg@example.hu', 'sent', 'szelfi']);
     assert.ok(e.log.some((l) => l.x === '2 szelfi elküldve e-mailben') && !e.log.some((l) => /vendeg@/.test(l.x)));
   });
+  await step('szelfi-automata: a személyzet újra megmutathatja a korábbi képek QR-kódját', async () => {
+    await shoot(boothTok, 's-00000001', { share: 0, name: 'szelfi_2_1.jpg' });
+    await shoot(boothTok, 'op-00000011', { share: 0, name: 'szelfi_3_2.jpg' }); // régi automata: egyes felvétel
+    const L = (await szerk('GET', `/api/events/${E}`)).data.files.filter((f) => f.selfie);
+    const g = await anon('POST', `/api/booth/${boothTok.toLowerCase()}/gallery`, {});
+    assert.equal(g.status, 200);
+    const want = L.filter((f) => ['szelfi_1.jpg', 'kulon.jpg'].includes(f.name)).map((f) => f.id).sort((a, b) => b - a);
+    assert.deepEqual(g.data.photos.map((p) => p.id), want, 'a legújabb elöl, az egyes felvételek nélkül'); assert.equal(g.data.more, false);
+    assert.deepEqual((await anon('POST', `/api/booth/${boothTok}/gallery`, { before: want[0] })).data.photos.map((p) => p.id), want.slice(1));
+    const img = await anon('GET', `/api/booth/${boothTok}/photos/${want[0]}`, undefined, { bin: true });
+    assert.equal(img.status, 200); assert.ok(img.buf.equals(JPG));
+    const kulon = L.find((f) => f.name === 'kulon.jpg'), single = L.find((f) => f.name === 'szelfi_2_1.jpg'), other = (await szerk('GET', `/api/events/${E}`)).data.files.find((f) => f.name === 'terv.jpg');
+    for (const x of [single.id, other.id, 999999]) assert.equal((await anon('GET', `/api/booth/${boothTok}/photos/${x}`, undefined, { bin: true })).status, 404, String(x));
+    assert.equal((await anon('POST', `/api/booth/${boothTok}/photos/${other.id}/share`)).status, 404, 'más fájlhoz nincs link');
+    assert.equal((await anon('POST', `/api/booth/NINCSILYEN/gallery`, {})).status, 404);
+    const one = L.find((f) => f.name === 'szelfi_1.jpg');
+    const q = await anon('POST', `/api/booth/${boothTok}/photos/${one.id}/share`);
+    assert.equal(q.status, 200); assert.ok(q.data.url.endsWith('/szelfi/' + selfie)); assert.match(q.data.qr, /^data:image\/png/);
+    const q2 = await anon('POST', `/api/booth/${boothTok}/photos/${kulon.id}/share`);
+    assert.equal(q2.status, 200, 'QR nélkül mentett kép most kap linket'); assert.equal((await anon('GET', '/api/selfie/' + q2.data.url.split('/szelfi/')[1])).status, 200);
+  });
   await step('szelfi-automata: új link, kikapcsolás, másolt esemény', async () => {
     const old = boothTok;
     boothTok = (await szerk('POST', `/api/events/${E}/booth/token`)).data.token;

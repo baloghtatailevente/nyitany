@@ -128,6 +128,33 @@ const SHOTS = process.env.SHOTS || '/tmp/shots';
 
   // --- hálózat nélkül is megy, és később felkerül (a lap újratöltése után is megvan)
   await booth.click('#doneBtn');
+  // --- személyzet: a sarokban lévő fejecske, az automata kódjával a korábbi képek QR-kódja
+  await booth.waitForSelector('#staffBtn'); assert.ok(await booth.isVisible('#staffBtn'));
+  await booth.click('#staffBtn'); await booth.waitForSelector('#staff:not(.hidden)');
+  assert.equal(await booth.isVisible('#choose'), false, 'nem indul el a fotózás');
+  for (const k of 'ABCDE') await booth.click(`#keys [data-k="${k}"]`);
+  await booth.click('#codeOk'); assert.equal(await booth.textContent('#codeErr'), 'Ez nem az automata kódja.');
+  const code = new URL(link).pathname.split('/')[2], raw = code.replace('-', '');
+  for (const k of raw.slice(0, 7)) await booth.click(`#keys [data-k="${k}"]`);
+  await booth.click('#keys [data-k=del]'); assert.equal(await booth.inputValue('#codeIn'), `${raw.slice(0, 5)}-${raw[5]}`, 'gombokkal, törléssel');
+  await booth.fill('#codeIn', code.toLowerCase().replace('-', '')); assert.equal(await booth.inputValue('#codeIn'), code.toUpperCase(), 'kötőjel magától, nagybetűvel');
+  await booth.screenshot({ path: `${SHOTS}/szelfi-szemelyzet-kod.png` });
+  await booth.keyboard.press('Enter');
+  await booth.waitForFunction(() => { const i = document.querySelector('#galGrid img'); return i && i.complete && i.naturalWidth > 0; });
+  assert.equal(await booth.locator('#galGrid [data-id]').count(), 1, 'csak a kész kép, az egyes felvételek nem');
+  await booth.screenshot({ path: `${SHOTS}/szelfi-szemelyzet-kepek.png` });
+  await booth.click('#galGrid [data-id]'); await booth.waitForSelector('#oneQr img');
+  const url2 = await booth.evaluate(async () => { const i = document.querySelector('#oneQr img'); await i.decode(); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return window.jsQR(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height).data; });
+  assert.equal(url2, url, 'ugyanaz a link, mint a fotózás után');
+  await booth.waitForTimeout(300); await booth.screenshot({ path: `${SHOTS}/szelfi-szemelyzet-qr.png` });
+  await booth.evaluate(() => document.fullscreenElement && document.exitFullscreen()); await booth.waitForTimeout(500);
+  await booth.setViewportSize({ width: 800, height: 1200 }); await booth.waitForTimeout(300);
+  assert.ok(await booth.evaluate(() => [...document.querySelectorAll('#galOne .shown, #oneBack')].every((x) => { const r = x.getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth; })), 'álló képernyőn is elfér');
+  await booth.screenshot({ path: `${SHOTS}/szelfi-szemelyzet-qr-allo.png` });
+  await booth.click('#oneBack'); await booth.click('#galExit'); await booth.setViewportSize({ width: 1280, height: 800 });
+  await booth.waitForSelector('#idle:not(.hidden)');
+  assert.equal(await booth.locator('#galGrid img').count(), 0, 'kilépés után nem maradnak képek a lapon');
+  ok('személyzet: kóddal belépés, a korábbi kép QR-kódja újra');
   await booth.route('**/photos?*', (r) => r.abort());
   await booth.click('#idle'); await booth.click('[data-type=single]');
   await booth.waitForSelector('#qrText >> text=A képet megőriztük', { timeout: 30000 });
