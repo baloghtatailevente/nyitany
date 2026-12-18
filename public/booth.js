@@ -386,11 +386,27 @@ async function testPrint() {
 const norm = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
 const STAFF_IDLE = 90;
 let staffT = null, staffLeft = 0, wrong = 0, lockedUntil = 0, galNext = null, galLoading = false, oneSeq = 0;
-const KEYS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-$('#keys').replaceChildren(...[...KEYS, '⌫'].map((k) => {
-  const b = document.createElement('button'); b.textContent = k; b.dataset.k = k === '⌫' ? 'del' : k;
-  if (k === '⌫') { b.className = 'wide'; b.setAttribute('aria-label', 'Törlés'); }
-  return b;
+// magyar (QWERTZ) kiosztás, a valódi billentyűzet eltolásaival; a kódban csak CODE_CHARS-beli karakter lehet,
+// a többi (ékezetesek, írásjelek) látszik, de nem nyomható
+const CODE_OK = /^[A-Z0-9]$/;
+const KB_ROWS = [ // [eltolás billentyűszélességben, billentyűk]
+  [0, ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'Ö', 'Ü', 'Ó', ['del', '⌫', 2]]],
+  [1.5, [...'QWERTZUIOPŐÚ']],
+  [1.75, [...'ASDFGHJKLÉÁŰ', ['enter', '⏎', 1.25]]],
+  [1.25, [...'ÍYXCVBNM', ',', '.', '-']],
+];
+$('#keys').replaceChildren(...KB_ROWS.flatMap(([off, keys], r) => {
+  let col = Math.round(off * 4) + 1;
+  return keys.map((k) => {
+    const [code, label, w] = Array.isArray(k) ? k : [k, k, 1];
+    const b = document.createElement('button'); b.textContent = label; b.dataset.k = code;
+    b.style.gridRow = String(r + 1); b.style.gridColumn = `${col} / span ${Math.round(w * 4)}`; col += Math.round(w * 4);
+    if (code === 'del') b.setAttribute('aria-label', 'Törlés');
+    else if (code === 'enter') b.setAttribute('aria-label', 'Belépés');
+    else if (!CODE_OK.test(code)) { b.disabled = true; b.tabIndex = -1; }
+    if (w !== 1) b.className = 'wide';
+    return b;
+  });
 }));
 function fmtCode() {
   const el = $('#codeIn'), v = norm(el.value).slice(0, 20);
@@ -473,6 +489,7 @@ $('#staffBtn').addEventListener('click', openStaff);
 $('#staff').addEventListener('pointerdown', staffTick, true);
 $('#keys').addEventListener('click', (e) => {
   const b = e.target.closest('[data-k]'); if (!b) return;
+  if (b.dataset.k === 'enter') return tryCode();
   const inp = $('#codeIn');
   inp.value = b.dataset.k === 'del' ? norm(inp.value).slice(0, -1) : inp.value + b.dataset.k;
   fmtCode(); $('#codeErr').textContent = '';
