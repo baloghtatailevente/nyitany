@@ -35,6 +35,12 @@ async function call(m, p, b) {
     if (i % 5 === 1) await call('POST', `/api/registrations/${r.id}/cancel`, {});
   }
   await call('POST', `/api/events/${eid}/autoseat`, {});
+  // fájltár: egy mappa és néhány fájl (a reszponzív ellenőrzés így a kijelölést is látja)
+  const dir = await call('POST', `/api/events/${eid}/folders`, { name: 'Zenék a nyitótánchoz' });
+  for (const [name, folder] of [['Forgatókönyv – végleges változat 2026.txt', null], ['Ültetési terv.csv', null], ['Keringő.txt', dir.id]]) {
+    const r = await fetch(`${BASE}/api/events/${eid}/files?name=${encodeURIComponent(name)}${folder ? '&folder=' + folder : ''}`, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Nyitany': '1', Cookie: COOKIE }, body: name });
+    if (!r.ok) throw new Error('feltöltés: ' + r.status);
+  }
   await call('POST', '/api/users', { name: 'Beléptető Bea', email: 'bea@example.hu', password: 'belepteto-jelszo', role: 'user' });
   console.log(JSON.stringify({ eid, slug: e.slug, guests: n }));
 })();

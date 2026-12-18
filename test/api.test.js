@@ -625,6 +625,41 @@ async function step(name, fn) {
     assert.equal((await B(belep)).folders.find((f) => f.id === D2).role, 'view');
     // az admin és a tulajdonos mindig szerkesztő
     assert.equal((await B(admin)).folders.find((f) => f.id === D).role, 'edit');
+    // több elem egy ZIP-ben, a mappák szerkezetével; amihez nincs hozzáférés, az kimarad
+    const unz = (buf) => {
+      const out = {}; let o = 0;
+      while (buf.readUInt32LE(o) === 0x04034b50) {
+        const crc = buf.readUInt32LE(o + 14), sz = buf.readUInt32LE(o + 18), n = buf.readUInt16LE(o + 26);
+        assert.equal(buf.readUInt16LE(o + 6) & 0x0800, 0x0800, 'UTF-8 nevek');
+        const name = buf.subarray(o + 30, o + 30 + n).toString('utf8'), data = buf.subarray(o + 30 + n, o + 30 + n + sz);
+        if (require('zlib').crc32) assert.equal(require('zlib').crc32(data), crc, `CRC: ${name}`);
+        out[name] = data.toString(); o += 30 + n + sz;
+      }
+      assert.equal(buf.readUInt32LE(o), 0x02014b50, 'központi könyvtár');
+      assert.equal(buf.readUInt16LE(buf.length - 12), Object.keys(out).length);
+      return out;
+    };
+    r = await szerk('POST', `/api/events/${E}/folders`, { name: 'Titkos', parent: D }); const D3 = r.data.id;
+    assert.equal((await szerk('PATCH', `/api/folders/${D3}`, { share: { custom: true, all: 'none', users: {} } })).status, 200);
+    assert.equal((await up(szerk, 'jelszó.txt', 'titok', 'text/plain', D3)).status, 200);
+    let z = await belep('GET', `/api/events/${E}/files/zip?fo=${D}`, undefined, { bin: true });
+    assert.equal(z.status, 200); assert.equal(z.headers.get('content-type'), 'application/zip');
+    assert.match(z.headers.get('content-disposition'), /filename\*=UTF-8''Szerz%C5%91d%C3%A9sek\.zip/);
+    let zz = unz(z.buf);
+    assert.deepEqual(Object.keys(zz).sort(), ['Szerződések/', 'Szerződések/Zenekar/', 'Szerződések/Zenekar/ajanlat.pdf'], 'a rejtett almappa nincs benne');
+    assert.equal(zz['Szerződések/Zenekar/ajanlat.pdf'], '%PDF-1.4 ajánlat');
+    zz = unz((await szerk('GET', `/api/events/${E}/files/zip?fo=${D}`, undefined, { bin: true })).buf);
+    assert.equal(zz['Szerződések/Titkos/jelszó.txt'], 'titok', 'aki látja, annak benne van');
+    assert.equal((await belep('GET', `/api/events/${E}/files/zip?fo=${D3}`, undefined, { bin: true })).status, 404);
+    assert.equal((await anon('GET', `/api/events/${E}/files/zip?fo=${D}`, undefined, { bin: true })).status, 401);
+    assert.equal((await szerk('GET', `/api/events/${E}/files/zip`)).status, 400);
+    assert.equal((await szerk('GET', `/api/events/${E}/files/zip?fi=abc`)).status, 400);
+    // azonos nevek: a másodikból „(2)” lesz
+    r = await up(szerk, 'ajanlat.pdf', 'másik', 'application/pdf'); const F2 = r.data.id;
+    zz = unz((await szerk('GET', `/api/events/${E}/files/zip?fi=${F},${F2}`, undefined, { bin: true })).buf);
+    assert.deepEqual(Object.keys(zz).sort(), ['ajanlat (2).pdf', 'ajanlat.pdf']);
+    assert.equal((await szerk('DELETE', `/api/files/${F2}`)).status, 200);
+    assert.equal((await szerk('DELETE', `/api/folders/${D3}`, { confirm: true })).status, 200);
     // előnézet: PDF a saját ablakban (iframe), sandbox nélkül; más fájl sandboxban
     let dl = await szerk('GET', `/api/files/${F}?inline=1`, undefined, { bin: true });
     assert.equal(dl.headers.get('content-type'), 'application/pdf'); assert.equal(dl.headers.get('x-frame-options'), 'SAMEORIGIN');

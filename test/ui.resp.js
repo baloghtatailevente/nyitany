@@ -190,6 +190,19 @@ const PROBE = () => {
       }
     }
 
+    // fájltár: kijelölés rácsban és listában
+    await page.locator('[data-act=tab][data-id=fajl]').first().click();
+    const fck = page.locator('.ftile:not(.dir) .fsel input');
+    if (await fck.count()) {
+      await fck.first().click();
+      await check('fajltar-kijeloles');
+      await page.click('[data-act=fviewm][data-id=list]');
+      await check('fajltar-kijeloles-lista');
+      await page.click('[data-act=fselnone]');
+      await page.click('[data-act=fviewm][data-id=grid]');
+      await page.waitForTimeout(200);
+    }
+
     // jelentkezések: kijelölősáv és a részletek modál
     await page.locator('[data-act=tab][data-id=jel]').first().click();
     await page.waitForTimeout(300);

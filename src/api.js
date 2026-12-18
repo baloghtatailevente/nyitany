@@ -1676,6 +1676,85 @@ R('DELETE', '/api/files/:fid', 'user', async (ctx) => {
   return { ok: true };
 });
 
+// --- több fájl és mappa letöltése egy ZIP-ben (tömörítés nélkül: a képek, PDF-ek, videók amúgy is tömörítettek)
+const CRC_T = (() => { const t = new Int32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c; } return t; })();
+function crc32(buf) { let c = -1; for (let i = 0; i < buf.length; i++) c = CRC_T[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ -1) >>> 0; }
+const ZIP_TF = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Budapest', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+/** MS-DOS idő és dátum (a ZIP így tárolja), magyar idő szerint. */
+function dosTime(d) {
+  const [y, mo, da, h, mi, s] = ZIP_TF.format(d || new Date()).match(/\d+/g).map(Number);
+  return { time: (h << 11) | (mi << 5) | (s >> 1), date: (Math.max(0, y - 1980) << 9) | (mo << 5) | da };
+}
+/** Ismétlődő név a ZIP-ben: „kép.jpg” → „kép (2).jpg”. */
+function zipUnique(used, p) {
+  let q = p;
+  for (let n = 2; used.has(q.toLowerCase()); n++) { const m = /^(.*?)(\.[^./]{1,8})?$/.exec(p); q = `${m[1]} (${n})${m[2] || ''}`; }
+  used.add(q.toLowerCase());
+  return q;
+}
+R('GET', '/api/events/:eid/files/zip', 'user', async (ctx) => {
+  const eid = id(ctx.params.eid);
+  const acc = await need(ctx.user, eid, 'any');
+  const fa = await fileAccess(eid, acc);
+  const list = (k) => String(ctx.query.get(k) || '').split(',').filter(Boolean).slice(0, 5000).map((x) => id(x, k === 'fi' ? 'fájl' : 'mappa'));
+  const fis = new Set(list('fi')), fos = list('fo');
+  if (!fis.size && !fos.length) throw bad('Nincs kijelölve semmi.');
+  // a kijelölt mappák és a látható almappáik, az útvonalukkal a ZIP-en belül
+  const kids = new Map();
+  for (const f of fa.rows) { if (!kids.has(f.parent_id)) kids.set(f.parent_id, []); kids.get(f.parent_id).push(f); }
+  const used = new Set(), dirs = new Map();
+  const walk = (f, pre) => {
+    if (dirs.has(f.id) || fa.role(f.id) === 'none') return;
+    dirs.set(f.id, zipUnique(used, pre + f.name));
+    for (const c of kids.get(f.id) || []) walk(c, dirs.get(f.id) + '/');
+  };
+  for (const d of fos) { if (!fa.by.has(d) || fa.role(d) === 'none') throw notFound('mappa'); walk(fa.by.get(d), ''); }
+  const rows = await db.q(`SELECT id, name, size, folder_id, created_at FROM event_files WHERE event_id=$1 AND (id = ANY($2::int[]) OR folder_id = ANY($3::int[])) ORDER BY lower(name), id`, [eid, [...fis], [...dirs.keys()]]);
+  const files = rows.filter((f) => fa.role(f.folder_id) !== 'none' && (dirs.has(f.folder_id) || fis.has(f.id)))
+    .map((f) => ({ ...f, path: zipUnique(used, (dirs.has(f.folder_id) ? dirs.get(f.folder_id) + '/' : '') + f.name) }));
+  if (!files.length && !dirs.size) throw notFound('fájl');
+  const entries = [...[...dirs.entries()].map(([fid, p]) => ({ path: p + '/', dir: true, t: fa.by.get(fid).created_at })), ...files.map((f) => ({ path: f.path, id: f.id, t: f.created_at }))];
+  if (entries.length > 65000) throw bad('Egyszerre legfeljebb 65 000 elem tölthető le.');
+  const one = fos.length === 1 && !fis.size ? fa.by.get(fos[0]).name : fos.length + fis.size === 1 && files.length === 1 ? files[0].name.replace(/\.[^.]{1,8}$/, '') : `${(await db.one('SELECT name FROM events WHERE id=$1', [eid])).name} – fájlok`;
+  const zname = cleanName(one) + '.zip';
+  const enc = encodeURIComponent(zname).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  const ascii = zname.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/["\\]/g, '') || 'fajlok.zip';
+  const res = ctx.res;
+  res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${enc}`, 'Cache-Control': 'private, no-store' });
+  // ha a böngésző megszakítja a letöltést, a 'drain' soha nem jön: a 'close' is továbbengedi
+  const put = (b) => {
+    if (res.destroyed || res.write(b)) return null;
+    return new Promise((ok) => { const go = () => { res.off('drain', go); res.off('close', go); ok(); }; res.on('drain', go); res.on('close', go); });
+  };
+  const cd = [];
+  let off = 0;
+  try {
+    for (const x of entries) {
+      if (res.destroyed) return;
+      const data = x.dir ? Buffer.alloc(0) : (await db.one('SELECT data FROM event_files WHERE id=$1', [x.id]))?.data;
+      if (!data) continue; // közben törölték
+      const name = Buffer.from(x.path, 'utf8'), crc = crc32(data), { time, date } = dosTime(x.t);
+      const lh = Buffer.alloc(30);
+      lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0800, 6); lh.writeUInt16LE(0, 8);
+      lh.writeUInt16LE(time, 10); lh.writeUInt16LE(date, 12); lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22);
+      lh.writeUInt16LE(name.length, 26); lh.writeUInt16LE(0, 28);
+      const ch = Buffer.alloc(46);
+      ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0x0800, 8); ch.writeUInt16LE(0, 10);
+      ch.writeUInt16LE(time, 12); ch.writeUInt16LE(date, 14); ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(data.length, 24);
+      ch.writeUInt16LE(name.length, 28); ch.writeUInt32LE(x.dir ? 0x10 : 0, 38); ch.writeUInt32LE(off, 42);
+      cd.push(ch, name);
+      await put(Buffer.concat([lh, name]));
+      if (data.length) await put(data);
+      if (res.destroyed) return;
+      off += 30 + name.length + data.length;
+    }
+    const cdb = Buffer.concat(cd), end = Buffer.alloc(22), n = cd.length / 2;
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(n, 8); end.writeUInt16LE(n, 10); end.writeUInt32LE(cdb.length, 12); end.writeUInt32LE(off, 16);
+    await put(Buffer.concat([cdb, end]));
+    res.end();
+  } catch (err) { res.destroy(err); }
+});
+
 // ---------------------------------------------------------------- szelfi-automata
 // A fotós gép (laptop, tablet kamerával) bejelentkezés nélkül, egy titkos linkkel nyitja meg az oldalt (/foto/<kód>).
 // Minden beállítás az adminban van; az automata néhány másodpercenként jelentkezik (ping), és megkapja őket.

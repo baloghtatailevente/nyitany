@@ -234,6 +234,50 @@ async function call(m, p, b) {
   await page.waitForSelector('.empty >> text=Még nincs fájl a fájltárban');
   ok('fájltár: feltöltés, előnézet, törlés');
 
+  // --- fájltár: több elem kijelölése, tömeges műveletek
+  await page.setInputFiles('#fup', ['a', 'b', 'c'].map((n) => ({ name: `${n}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`${n} tartalom`) })));
+  await page.waitForSelector('.toast >> text=3 fájl feltöltve');
+  await page.click('[data-act=fnewdir]'); await page.fill('#fnin', 'Archív'); await page.click('[data-act=fnsave]');
+  await page.waitForSelector('.ftile.dir:has-text("Archív")');
+  // négyzet, majd Shift-kattintás: tartomány
+  await page.hover('.ftile:has-text("a.txt")');
+  await page.click('.ftile:has-text("a.txt") .fsel input');
+  await page.waitForSelector('.fbulk >> text=1 kijelölve');
+  await page.click('.ftile:has-text("c.txt") .fsel input', { modifiers: ['Shift'] });
+  await page.waitForSelector('.fbulk >> text=3 kijelölve');
+  assert.equal(await page.locator('.ftile.sel').count(), 3);
+  const zipHref = await page.getAttribute('.fbulk a:has-text("Letöltés ZIP-ben")', 'href');
+  const zipHead = await page.evaluate(async (u) => { const r = await fetch(u); return { t: r.headers.get('content-type'), b: [...new Uint8Array(await r.arrayBuffer())].slice(0, 2) }; }, zipHref);
+  assert.equal(zipHead.t, 'application/zip'); assert.deepEqual(zipHead.b, [0x50, 0x4b]);
+  // Esc: kijelölés megszüntetése; Ctrl+A: az egész mappa (a mappa is)
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.fbulk', { state: 'detached' });
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.waitForSelector('.fbulk >> text=4 kijelölve');
+  // Ctrl-kattintás a mappán: kiveszi a kijelölésből, nem nyitja meg
+  await page.click('.ftile.dir:has-text("Archív") .fopen', { modifiers: ['ControlOrMeta'] });
+  await page.waitForSelector('.fbulk >> text=3 kijelölve');
+  await page.screenshot({ path: `${SHOTS}/fajltar-kijeloles.png`, fullPage: true });
+  await page.click('.fbulk [data-act=fselmove]');
+  await page.check('.fmvl input[name=fmvto] >> nth=1');
+  await page.click('[data-act=fmvsave]');
+  await page.waitForSelector('.toast >> text=3 elem áthelyezve ide: Archív');
+  assert.equal(await page.locator('.fbulk').count(), 0);
+  // listanézetben: az összes kijelölése a fejlécben, aztán tömeges törlés
+  await page.click('.ftile.dir:has-text("Archív") .fopen');
+  await page.click('[data-act=fviewm][data-id=list]');
+  await page.check('#fselall');
+  await page.waitForSelector('.fbulk >> text=3 kijelölve');
+  assert.equal(await page.locator('.frow.sel').count(), 3);
+  await page.click('.fbulk [data-act=fseldel]');
+  await page.waitForSelector('.mp >> text=3 elem törlése');
+  await page.click('[data-act=fseldel-ok]');
+  await page.waitForSelector('.toast >> text=3 elem törölve');
+  await page.waitForSelector('.empty >> text=Ez a mappa üres');
+  await page.click('[data-act=fviewm][data-id=grid]');
+  await page.click('.crumb[data-id=""]');
+  ok('fájltár: kijelölés (négyzet, Shift, Ctrl, Ctrl+A, Esc), ZIP, tömeges áthelyezés és törlés');
+
   // --- várólista: betelt eseményre a vendég feliratkozik, a szervező felveszi
   const { id: wid } = await call('POST', '/api/events', { name: 'Telt házas bál ' + Date.now().toString(36), date: '2027-04-10', venue: 'Kisterem', cap: 1 });
   const we = await call('GET', '/api/events/' + wid);

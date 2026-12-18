@@ -50,7 +50,7 @@ new MutationObserver(() => {
 }).observe(document, { childList: true, subtree: true });
 
 // ------------------------------------------------------------------ állapot
-const S = { tq: '', tbd: null, mt: 'confirm', fdir: null, fview: (() => { try { return localStorage.getItem('ny.fview') || 'grid'; } catch (_) { return 'grid'; } })(), pv: null, stab: 'alap', kq: '', ckg: null, pd: null, upl: null, me: null, smtp: true, offline: false, syncing: false, pend: 0, list: [], users: [], view: 'events', evId: null, tab: 'attekintes', pick: new Set(), seatMode: 'graf', rf: 'mind', q: '', cq: '', sq: '', sel: null, selTable: null, tpl: 'pre', mp: null, m: null, mw: false, draft: null, scan: null, cam: null, camErr: null, camOff: false, loading: false, rEdit: false, rItems: null, rVer: 0, rSel: null, rTool: 'sel', rHist: [], rFut: [], rStat: '', rSnap: (() => { try { return localStorage.getItem('nyitany.snap') !== '0'; } catch (_) { return true; } })() };
+const S = { tq: '', tbd: null, mt: 'confirm', fdir: null, fsel: new Set(), fselA: null, fselDir: null, fbusy: null, fview: (() => { try { return localStorage.getItem('ny.fview') || 'grid'; } catch (_) { return 'grid'; } })(), pv: null, stab: 'alap', kq: '', ckg: null, pd: null, upl: null, me: null, smtp: true, offline: false, syncing: false, pend: 0, list: [], users: [], view: 'events', evId: null, tab: 'attekintes', pick: new Set(), seatMode: 'graf', rf: 'mind', q: '', cq: '', sq: '', sel: null, selTable: null, tpl: 'pre', mp: null, m: null, mw: false, draft: null, scan: null, cam: null, camErr: null, camOff: false, loading: false, rEdit: false, rItems: null, rVer: 0, rSel: null, rTool: 'sel', rHist: [], rFut: [], rStat: '', rSnap: (() => { try { return localStorage.getItem('nyitany.snap') !== '0'; } catch (_) { return true; } })() };
 let EV = null;
 // Telefonon a listás ülésrend a használható alapértelmezés: a grafikus terem 780 px széles.
 const narrow = () => window.matchMedia && window.matchMedia('(max-width:767px)').matches;
@@ -1489,27 +1489,30 @@ function filesV(e) {
   if (S.fdir && !fdirOf(e, S.fdir)) S.fdir = null;
   const here = fdirOf(e, S.fdir), role = fdirRole(e, S.fdir), ed = role === 'edit';
   const { dirs, files } = fItems(e);
+  fselPrune(e);
+  const sel = (k) => S.fsel.has(k), ck = (k, name) => `<input type="checkbox" data-fsel="${k}" aria-label="Kijelölés: ${h(name)}" ${sel(k) ? 'checked' : ''}>`;
   const crumbs = [`<button class="crumb" data-act="fdir" data-id="" data-fdrop="root">Fájltár</button>`, ...fpath(e, S.fdir).map((f) => `<button class="crumb" data-act="fdir" data-id="${f.id}" data-fdrop="${f.id}">${h(f.name)}</button>`)].join('<span class="crsep" aria-hidden="true">›</span>');
   const grid = S.fview !== 'list';
   const dirEl = (f) => grid
-    ? `<div class="ftile dir" draggable="${ed && f.role === 'edit'}" data-drag="fo:${f.id}" data-fdrop="${f.role === 'edit' ? f.id : ''}"><button class="fopen" data-act="fdir" data-id="${f.id}">${FOLDER_SVG}<span class="fnm">${h(f.name)}</span>${fRestricted(e, f) ? LOCK_SVG : ''}</button><button class="fmore" data-act="fmenu" data-id="fo:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></div>`
-    : `<tr class="frow dir" draggable="${ed && f.role === 'edit'}" data-drag="fo:${f.id}" data-fdrop="${f.role === 'edit' ? f.id : ''}"><td class="cardh"><button class="fopen" data-act="fdir" data-id="${f.id}">${FOLDER_SVG}<b>${h(f.name)}</b>${fRestricted(e, f) ? LOCK_SVG : ''}</button></td><td class="n nw">${(() => { const n = e.files.filter((x) => x.dir === f.id).length + e.folders.filter((x) => x.p === f.id).length; return n ? `${n} elem` : 'üres'; })()}</td><td>${h(f.by)}</td><td class="nw">${tm(f.t)}</td><td class="nw">${f.role === 'view' ? '<span class="sub">megtekintő</span>' : ''}</td><td class="nw"><button class="fmore" data-act="fmenu" data-id="fo:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></td></tr>`;
+    ? `<div class="ftile dir ${sel('fo:' + f.id) ? 'sel' : ''}" draggable="${ed && f.role === 'edit'}" data-drag="fo:${f.id}" data-fdrop="${f.role === 'edit' ? f.id : ''}"><label class="fsel">${ck('fo:' + f.id, f.name)}</label><button class="fopen" data-act="fdir" data-id="${f.id}">${FOLDER_SVG}<span class="fnm">${h(f.name)}</span>${fRestricted(e, f) ? LOCK_SVG : ''}</button><button class="fmore" data-act="fmenu" data-id="fo:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></div>`
+    : `<tr class="frow dir ${sel('fo:' + f.id) ? 'sel' : ''}" draggable="${ed && f.role === 'edit'}" data-drag="fo:${f.id}" data-fdrop="${f.role === 'edit' ? f.id : ''}"><td class="pickcell"><label class="fselc">${ck('fo:' + f.id, f.name)}</label></td><td class="cardh"><button class="fopen" data-act="fdir" data-id="${f.id}">${FOLDER_SVG}<b>${h(f.name)}</b>${fRestricted(e, f) ? LOCK_SVG : ''}</button></td><td class="n nw">${(() => { const n = e.files.filter((x) => x.dir === f.id).length + e.folders.filter((x) => x.p === f.id).length; return n ? `${n} elem` : 'üres'; })()}</td><td>${h(f.by)}</td><td class="nw">${tm(f.t)}</td><td class="nw">${f.role === 'view' ? '<span class="sub">megtekintő</span>' : ''}</td><td class="nw"><button class="fmore" data-act="fmenu" data-id="fo:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></td></tr>`;
   const thumb = (f) => (pvKind(f) === 'img' ? `<img src="/api/files/${f.id}?inline=1" alt="" loading="lazy" decoding="async">` : fbadge(f));
   const fileEl = (f) => grid
-    ? `<div class="ftile" draggable="${f.edit}" data-drag="fi:${f.id}"><button class="fopen" data-act="fview" data-id="${f.id}"><span class="fth">${thumb(f)}</span><span class="fnm">${h(f.name)}</span><span class="sub fmeta">${fsize(f.size)} · ${h(f.by)}</span></button><button class="fmore" data-act="fmenu" data-id="fi:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></div>`
-    : `<tr class="frow" draggable="${f.edit}" data-drag="fi:${f.id}"><td class="cardh"><button class="fopen" data-act="fview" data-id="${f.id}">${fbadge(f)}<b>${h(f.name)}</b></button></td><td class="n nw">${fsize(f.size)}</td><td>${h(f.by)}</td><td class="nw">${tm(f.t)}</td><td class="nw"><a class="link" href="/api/files/${f.id}" download>Letöltés</a></td><td class="nw"><button class="fmore" data-act="fmenu" data-id="fi:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></td></tr>`;
+    ? `<div class="ftile ${sel('fi:' + f.id) ? 'sel' : ''}" draggable="${f.edit}" data-drag="fi:${f.id}"><label class="fsel">${ck('fi:' + f.id, f.name)}</label><button class="fopen" data-act="fview" data-id="${f.id}"><span class="fth">${thumb(f)}</span><span class="fnm">${h(f.name)}</span><span class="sub fmeta">${fsize(f.size)} · ${h(f.by)}</span></button><button class="fmore" data-act="fmenu" data-id="fi:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></div>`
+    : `<tr class="frow ${sel('fi:' + f.id) ? 'sel' : ''}" draggable="${f.edit}" data-drag="fi:${f.id}"><td class="pickcell"><label class="fselc">${ck('fi:' + f.id, f.name)}</label></td><td class="cardh"><button class="fopen" data-act="fview" data-id="${f.id}">${fbadge(f)}<b>${h(f.name)}</b></button></td><td class="n nw">${fsize(f.size)}</td><td>${h(f.by)}</td><td class="nw">${tm(f.t)}</td><td class="nw"><a class="link" href="/api/files/${f.id}" download>Letöltés</a></td><td class="nw"><button class="fmore" data-act="fmenu" data-id="fi:${f.id}" aria-label="Műveletek: ${h(f.name)}">⋯</button></td></tr>`;
   const body = !dirs.length && !files.length
     ? `<div class="empty fempty">${here ? 'Ez a mappa üres.' : 'Még nincs fájl a fájltárban.'}${ed ? ' Húzd ide a fájlokat, vagy használd a Feltöltés gombot.' : ''}</div>`
     : grid
       ? `${dirs.length ? `<h4 class="fgh">Mappák</h4><div class="fgrid dirs">${dirs.map(dirEl).join('')}</div>` : ''}${files.length ? `<h4 class="fgh">Fájlok</h4><div class="fgrid">${files.map(fileEl).join('')}</div>` : ''}`
-      : `<div class="scroll"><table class="stack ftab"><thead><tr><th>Név</th><th class="n">Méret</th><th>Tulajdonos</th><th>Időpont</th><th></th><th></th></tr></thead><tbody>${dirs.map(dirEl).join('')}${files.map(fileEl).join('')}</tbody></table></div>`;
+      : `<div class="scroll"><table class="stack ftab"><thead><tr><th class="pickcell"><input type="checkbox" id="fselall" aria-label="Az összes kijelölése ebben a mappában" ${S.fsel.size && S.fsel.size === dirs.length + files.length ? 'checked' : ''}></th><th>Név</th><th class="n">Méret</th><th>Tulajdonos</th><th>Időpont</th><th></th><th></th></tr></thead><tbody>${dirs.map(dirEl).join('')}${files.map(fileEl).join('')}</tbody></table></div>`;
   return `<div class="ftool"><nav class="crumbs" aria-label="Mappa">${crumbs}</nav>
 <div class="acts"><div class="chips"><button class="chip ${grid ? 'on' : ''}" data-act="fviewm" data-id="grid">Rács</button><button class="chip ${grid ? '' : 'on'}" data-act="fviewm" data-id="list">Lista</button></div>
 ${files.some((f) => canSelfie(e, f)) ? '<button class="ghost sm" data-act="sfmail" data-id="">Szelfi küldése e-mailben</button>' : ''}${here && here.share ? `<button class="ghost sm" data-act="fshare" data-id="${here.id}">Hozzáférés</button>` : ''}${ed ? `<button class="ghost sm" data-act="fnewdir">+ Új mappa</button><label class="btn sm fupb"><input type="file" id="fup" multiple hidden>Feltöltés</label>` : ''}</div></div>
 ${here ? `<p class="sub facl">${fRestricted(e, here) ? LOCK_SVG : ''}${aclTxt(e, here)}${role === 'view' ? ' <b>Te megtekintő vagy:</b> megnyithatod és letöltheted a fájlokat, de nem módosíthatsz.' : ''}</p>` : ''}
 ${S.upl ? `<div class="fupl" role="status"><b>${h(S.upl)}</b> <span class="sub">Ne zárd be az oldalt.</span></div>` : ''}
-<div id="fdrop" class="fzone ${ed ? 'can' : ''}">${body}</div>
-<p class="sub" style="margin-top:14px">Az esemény fájltára összesen ${fsize(e.fused || 0)} (a keret 500 MB, fájlonként 25 MB). Kattints egy fájlra az előnézethez; mozgatáshoz húzd egy mappára vagy a fenti útvonalra.</p>`;
+<div id="fbar">${fbarV(e)}</div>
+<div id="fdrop" class="fzone ${ed ? 'can' : ''} ${S.fsel.size ? 'selm' : ''}">${body}</div>
+<p class="sub" style="margin-top:14px">Az esemény fájltára összesen ${fsize(e.fused || 0)} (a keret 500 MB, fájlonként 25 MB). Kattints egy fájlra az előnézethez; mozgatáshoz húzd egy mappára vagy a fenti útvonalra. Több elemet a négyzetekkel jelölhetsz ki, vagy kattintás közben a Ctrl (Macen ⌘), illetve a Shift billentyűvel; a Ctrl+A az egész mappát kijelöli. A kijelölteket egyszerre töltheted le, helyezheted át vagy törölheted.</p>`;
 }
 
 async function uploadFiles(list, dir = S.fdir) {
@@ -1531,18 +1534,93 @@ async function uploadFiles(list, dir = S.fdir) {
   } catch (err) { toast(err.message.includes('Failed to fetch') ? 'Nincs kapcsolat a szerverrel.' : err.message); }
   finally { S.upl = null; try { await loadEv(); } catch (_) {} render(); }
 }
-/** Fájl vagy mappa áthelyezése ("fi:ID" / "fo:ID") egy mappába (null: gyökér). */
-async function fMove(it, to) {
-  const [k, id] = String(it).split(':');
-  if (k !== 'fi' && k !== 'fo') return;
-  if (k === 'fo' && id === to) return;
-  const e = ev(), cur = k === 'fi' ? e.files.find((f) => f.id === id)?.dir : fdirOf(e, id)?.p;
-  if (cur === undefined || cur === to) return;
+/** Fájlok és mappák áthelyezése ("fi:ID" / "fo:ID") egy mappába (null: gyökér). Egymás után, a végén egyszer frissít. */
+async function fMove(keys, to, btn) {
+  const e = ev(), its = [].concat(keys).map((k) => fselItem(e, k)).filter((x) => x && x.mv && x.par !== to && !(x.k === 'fo' && x.id === to));
+  if (!its.length || fbusyNow()) return;
+  let ok = 0; const bad = [];
   try {
-    await api('PATCH', k === 'fi' ? `/api/files/${id}` : `/api/folders/${id}`, k === 'fi' ? { folder: to } : { parent: to });
-    toast(`Áthelyezve ide: ${to ? fdirOf(e, to).name : 'Fájltár'}`);
-  } catch (err) { toast(err.message); }
+    for (const [i, x] of its.entries()) {
+      if (its.length > 1) fbusy(`Áthelyezés: ${i + 1} / ${its.length}…`, btn);
+      try { await api('PATCH', x.k === 'fi' ? `/api/files/${x.id}` : `/api/folders/${x.id}`, x.k === 'fi' ? { folder: to } : { parent: to }); ok++; S.fsel.delete(x.key); }
+      catch (err) { bad.push(`${x.it.name}: ${err.message}`); }
+    }
+  } finally { S.fbusy = null; }
+  const where = to ? fdirOf(e, to)?.name || 'mappa' : 'Fájltár';
+  toast(bad.length ? `${ok ? `${ok} elem áthelyezve ide: ${where}. ` : ''}Nem sikerült: ${errList(bad)}` : ok > 1 ? `${ok} elem áthelyezve ide: ${where}` : `Áthelyezve ide: ${where}`);
+  if (btn) closeM();
   await loadEv(); render();
+}
+/** Tömeges művelet közben: haladás a sávban (és a gombon), újrarajzolás nélkül; közben másik nem indulhat. */
+function fbusy(t, btn) { S.fbusy = t; if (btn) { btn.disabled = true; btn.textContent = t; } const bar = $('#fbar'); if (bar) bar.innerHTML = fbarV(ev()); }
+const fbusyNow = () => { if (S.fbusy) toast('Várd meg, amíg az előző művelet befejeződik.'); return !!S.fbusy; };
+const errList = (bad) => bad.slice(0, 3).join('; ') + (bad.length > 3 ? ` és még ${bad.length - 3}` : '');
+
+// --- több elem kijelölése a fájltárban: a kijelölés mindig az épp nyitott mappára vonatkozik
+/** A mappa elemei abban a sorrendben, ahogy a képernyőn látszanak (előbb a mappák). */
+const fkeys = (e) => { const { dirs, files } = fItems(e); return [...dirs.map((f) => 'fo:' + f.id), ...files.map((f) => 'fi:' + f.id)]; };
+/** Egy kijelölt elem, a rá vonatkozó jogokkal: mv (áthelyezhető), del (törölhető). */
+function fselItem(e, key) {
+  const [k, id] = String(key).split(':');
+  if (k === 'fi') { const f = e.files.find((x) => x.id === id); return f && { key, k, id, it: f, par: f.dir, mv: f.edit, del: f.del }; }
+  if (k === 'fo') { const f = fdirOf(e, id); return f && { key, k, id, it: f, par: f.p, mv: f.role === 'edit', del: f.share }; }
+  return null;
+}
+const fselList = (e) => [...S.fsel].map((k) => fselItem(e, k)).filter(Boolean);
+/** Mappaváltáskor a kijelölés kiürül; a közben (máshol) törölt elemek kiesnek belőle. */
+function fselPrune(e) {
+  if (S.fselDir !== S.fdir) { S.fsel.clear(); S.fselA = null; S.fselDir = S.fdir; }
+  const ks = new Set(fkeys(e));
+  for (const k of S.fsel) if (!ks.has(k)) S.fsel.delete(k);
+}
+/** A mappa almappái (bármilyen mélyen) és a bennük lévő, látható fájlok. */
+function fdirTree(e, id) {
+  const sub = e.folders.filter((x) => x.id !== id && fpath(e, x.id).some((y) => y.id === id));
+  const ids = new Set([id, ...sub.map((x) => x.id)]);
+  return { sub, files: e.files.filter((x) => ids.has(x.dir)) };
+}
+/** Kijelölés kattintással: sima (egy elem be/ki), Shift (tartomány az előző kattintástól). */
+function fselClick(key, range, on) {
+  const e = ev(), ks = fkeys(e);
+  if (range && S.fselA && ks.includes(S.fselA)) {
+    const a = ks.indexOf(S.fselA), b = ks.indexOf(key);
+    for (const k of ks.slice(Math.min(a, b), Math.max(a, b) + 1)) S.fsel.add(k);
+  } else if (on ?? !S.fsel.has(key)) S.fsel.add(key);
+  else S.fsel.delete(key);
+  S.fselA = key; S.fselDir = S.fdir;
+  updFsel();
+}
+/** Ctrl/⌘/Shift-kattintás egy fájlon vagy mappán: megnyitás helyett kijelölés. */
+const fselMod = (b, x, key) => { if (!b.classList.contains('fopen') || !x || !(x.ctrlKey || x.metaKey || x.shiftKey)) return false; fselClick(key, x.shiftKey); return true; };
+function fselAll(on) { const e = ev(); if (on) fkeys(e).forEach((k) => S.fsel.add(k)); else S.fsel.clear(); S.fselDir = S.fdir; updFsel(); }
+/** Újrarajzolás nélkül frissíti a négyzeteket és a sávot (a bélyegképek ne töltődjenek újra). */
+function updFsel() {
+  const e = ev(); if (!e || S.view !== 'event' || S.tab !== 'fajl') return;
+  fselPrune(e);
+  document.querySelectorAll('input[data-fsel]').forEach((c) => { const on = S.fsel.has(c.dataset.fsel); c.checked = on; c.closest('.ftile,.frow')?.classList.toggle('sel', on); });
+  const n = fkeys(e).length, all = $('#fselall');
+  if (all) { all.checked = n > 0 && S.fsel.size === n; all.indeterminate = S.fsel.size > 0 && S.fsel.size < n; }
+  $('#fdrop')?.classList.toggle('selm', S.fsel.size > 0);
+  const bar = $('#fbar'); if (bar) bar.innerHTML = fbarV(e);
+}
+/** A kijelölés letöltési címe: egy fájl magában, több elem (vagy mappa) ZIP-ben. */
+function fselZip(e, L) {
+  if (L.length === 1 && L[0].k === 'fi') return `/api/files/${L[0].id}`;
+  const fi = L.filter((x) => x.k === 'fi').map((x) => x.id), fo = L.filter((x) => x.k === 'fo').map((x) => x.id);
+  return `/api/events/${e.id}/files/zip?${[fi.length ? `fi=${fi.join(',')}` : '', fo.length ? `fo=${fo.join(',')}` : ''].filter(Boolean).join('&')}`;
+}
+const fcnt = (nd, nf) => [nd ? `${nd} mappa` : '', nf ? `${nf} fájl` : ''].filter(Boolean).join(', ');
+function fbarV(e) {
+  if (S.fbusy) return `<div class="bulk fbulk" role="status"><b>${h(S.fbusy)}</b> <span class="sub">Ne zárd be az oldalt.</span></div>`;
+  const L = fselList(e); if (!L.length) return '';
+  const nd = L.filter((x) => x.k === 'fo').length, nf = L.length - nd, total = fkeys(e).length;
+  const size = L.reduce((s, x) => s + (x.k === 'fi' ? x.it.size : fdirTree(e, x.id).files.reduce((t, f) => t + f.size, 0)), 0);
+  const mv = L.filter((x) => x.mv).length, del = L.filter((x) => x.del).length;
+  const selfies = !nd && L.every((x) => canSelfie(e, x.it));
+  const zip = fselZip(e, L), tooLong = zip.length > 8000;
+  const part = (n, verb) => (n < L.length ? ` title="${L.length}-ből ${n} ${verb}"` : '');
+  return `<div class="bulk fbulk" role="region" aria-label="Kijelölt elemek"><b>${L.length} kijelölve</b> <span class="sub">(${fcnt(nd, nf)}${size ? `, ${fsize(size)}` : ''})</span>
+<div class="acts">${L.length < total ? `<button class="link" data-act="fselall">Mind (${total})</button>` : ''}${tooLong ? '<button class="ghost sm" data-act="fseltoolong">Letöltés</button>' : `<a class="ghost sm" href="${zip}" download>${L.length === 1 && !nd ? 'Letöltés' : 'Letöltés ZIP-ben'}</a>`}${selfies ? '<button class="ghost sm" data-act="fselmail">Küldés e-mailben</button>' : ''}${mv ? `<button class="ghost sm" data-act="fselmove"${part(mv, 'helyezhető át')}>Áthelyezés…${mv < L.length ? ` (${mv})` : ''}</button>` : ''}${del ? `<button class="ghost sm" data-act="fseldel"${part(del, 'törölhető')}>Törlés${del < L.length ? ` (${del})` : ''}</button>` : ''}<button class="link" data-act="fselnone">Kijelölés megszüntetése</button></div></div>`;
 }
 
 // ablakok
@@ -1594,14 +1672,16 @@ function fnameV() {
 <p class="err" id="fnerr" hidden></p><div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="fnsave">${d.k === 'new' ? 'Létrehozás' : 'Mentés'}</button></div>`;
 }
 function fmoveV() {
-  const e = ev(), [k, id] = S.fmv.split(':');
-  const item = k === 'fi' ? e.files.find((f) => f.id === id) : fdirOf(e, id);
-  if (!item) return '<p>Már nem létezik.</p>';
-  const cur = k === 'fi' ? item.dir : item.p;
-  // saját maga és az almappái nem lehetnek célok
-  const banned = (f) => k === 'fo' && fpath(e, f.id).some((x) => x.id === id);
+  const e = ev(), all = S.fmv.map((k) => fselItem(e, k)).filter(Boolean), L = all.filter((x) => x.mv);
+  if (!L.length) return '<p>Már nem létezik.</p><div class="mf"><button class="ghost" data-act="x">Bezárás</button></div>';
+  const pars = new Set(L.map((x) => x.par)), cur = pars.size === 1 ? L[0].par : undefined;
+  // a mozgatott mappák és az almappáik nem lehetnek célok
+  const moved = new Set(L.filter((x) => x.k === 'fo').map((x) => x.id));
+  const banned = (f) => fpath(e, f.id).some((x) => moved.has(x.id));
+  const nd = moved.size, nf = L.length - nd;
+  const item = { name: L.length === 1 ? L[0].it.name : `${L.length} elem (${fcnt(nd, nf)})` };
   const tree = (pid, lvl) => e.folders.filter((f) => f.p === pid).sort(fsort).map((f) => (banned(f) ? '' : `<label class="ck fmvr" style="padding-left:${lvl * 20}px"><input type="radio" name="fmvto" value="${f.id}" ${f.role !== 'edit' ? 'disabled' : ''} ${f.id === cur ? 'checked' : ''}>${FOLDER_SVG}${h(f.name)}${f.role !== 'edit' ? ' <small class="sub">(csak megtekintő)</small>' : ''}</label>${tree(f.id, lvl + 1)}`)).join('');
-  return `<h2>Áthelyezés</h2><p class="sub">${h(item.name)}</p>
+  return `<h2>Áthelyezés</h2><p class="sub">${h(item.name)}</p>${all.length > L.length ? `<p class="notice" style="margin-top:10px">${all.length - L.length} kijelölt elemet nem helyezhetsz át (csak megtekintő vagy), ezek a helyükön maradnak.</p>` : ''}
 <div class="fmvl"><label class="ck fmvr"><input type="radio" name="fmvto" value="" ${cur == null ? 'checked' : ''}><b>Fájltár</b> <small class="sub">(gyökér)</small></label>${tree(null, 1)}</div>
 <div class="mf"><button class="ghost" data-act="x">Mégse</button><button class="btn" data-act="fmvsave">Áthelyezés</button></div>`;
 }
@@ -1757,6 +1837,7 @@ function render() {
   document.body.classList.toggle('scanfull', S.view === 'event' && S.tab === 'belep');
   fitScan();
   setHash(); qr(); attachCam(); maybeCam(); boothPrev();
+  if (S.view === 'event' && S.tab === 'fajl') updFsel();
 }
 
 // ------------------------------------------------------------------ nyomtatás
@@ -2027,9 +2108,9 @@ async function onAct(a, id, b, x) {
     case 'pdel': { const p = e.polls.find((x) => x.id === id); S.pp = id; modal(confirmV('Szavazás törlése', `A(z) „${h(p.q)}” szavazás és minden szavazata végleg törlődik. A kiküldött levelekben lévő gombok nem fognak működni.`, 'pdel-ok', 'Törlés')); return; }
     case 'pdel-ok': await api('DELETE', `/api/polls/${S.pp}`); closeM(); toast('Szavazás törölve'); return refresh();
     // --- fájltár
-    case 'fdir': S.fdir = id || null; if (S.m) closeM(); render(); return;
+    case 'fdir': if (fselMod(b, x, 'fo:' + id)) return; S.fdir = id || null; if (S.m) closeM(); render(); return;
     case 'fviewm': S.fview = id; try { localStorage.setItem('ny.fview', id); } catch (_) {} render(); return;
-    case 'fview': case 'fpv': fpvOpen(id); return;
+    case 'fview': case 'fpv': if (fselMod(b, x, 'fi:' + id)) return; fpvOpen(id); return;
     case 'fmenu': S.fm = id; modal(fmenuV); return;
     case 'fnewdir': S.fn = { k: 'new', v: '' }; modal(fnameV); $('#fnin')?.focus(); return;
     case 'fren': {
@@ -2057,8 +2138,39 @@ async function onAct(a, id, b, x) {
       catch (err) { b.disabled = false; return formErr('sferr', err.message); }
       closeM(); toast(files.length > 1 ? `${files.length} kép elküldve, a levél úton van` : 'Kép elküldve, a levél úton van'); return refresh();
     }
-    case 'fmove': S.fmv = id; modal(fmoveV); return;
-    case 'fmvsave': { const r = $('input[name=fmvto]:checked'); if (!r) return; const it = S.fmv; closeM(); await fMove(it, r.value || null); return; }
+    case 'fmove': S.fmv = [id]; modal(fmoveV); return;
+    case 'fmvsave': { const r = $('input[name=fmvto]:checked'); if (!r) return; const it = S.fmv; if (it.length > 1) { await fMove(it, r.value || null, b); return; } closeM(); await fMove(it, r.value || null); return; }
+    // --- tömeges műveletek a kijelölt elemeken
+    case 'fselall': fselAll(true); return;
+    case 'fselnone': fselAll(false); return;
+    case 'fseltoolong': toast('Ennyi elemet nem lehet egyszerre letölteni. Jelölj ki kevesebbet, vagy töltsd le a szülőmappát egészben.'); return;
+    case 'fselmove': if (fbusyNow()) return; S.fmv = [...S.fsel]; modal(fmoveV); return;
+    case 'fselmail': if (S.fsel.size > 10) { toast('Egy levélben legfeljebb 10 kép mehet. Jelölj ki kevesebbet.'); return; } S.sfm = { dir: S.fdir, pre: new Set(fselList(e).map((x) => x.id)) }; modal(sfMailV, true); $('#sfe')?.focus(); return;
+    case 'fseldel': {
+      if (fbusyNow()) return;
+      const L = fselList(e), D = L.filter((x) => x.del); if (!D.length) return;
+      const df = D.filter((x) => x.k === 'fi'), dd = D.filter((x) => x.k === 'fo');
+      const inner = dd.reduce((s, x) => s + fdirTree(e, x.id).files.length, 0), sub = dd.reduce((s, x) => s + fdirTree(e, x.id).sub.length, 0);
+      const what = D.length === 1 ? `A(z) „${h(D[0].it.name)}”${dd.length ? ' mappa a teljes tartalmával' : ''}` : `${fcnt(dd.length, df.length)}${dd.length ? ' a mappák teljes tartalmával' : ''}`;
+      const inn = inner || sub ? ` (${fcnt(sub, inner).replace('mappa', 'almappa')} a mappákban)` : '';
+      const skip = L.length > D.length ? ` <b>${L.length - D.length} kijelölt elemet nem törölhetsz</b>, ezek megmaradnak (fájlt a feltöltője, mappát a létrehozója, illetve az adminisztrátor törölhet).` : '';
+      S.fdl = D.map((x) => x.key);
+      modal(confirmV(D.length > 1 ? `${D.length} elem törlése` : dd.length ? 'Mappa törlése' : 'Fájl törlése', `${what}${inn} végleg törlődik, a többi szervező sem éri el többé.${skip}`, 'fseldel-ok', 'Törlés')); return;
+    }
+    case 'fseldel-ok': {
+      const L = S.fdl.map((k) => fselItem(e, k)).filter(Boolean); if (fbusyNow()) return;
+      let ok = 0, nf = 0; const bad = [];
+      try {
+        for (const [i, x] of L.entries()) {
+          fbusy(L.length > 1 ? `Törlés: ${i + 1} / ${L.length}…` : 'Törlés…', b);
+          try { const r = await api('DELETE', x.k === 'fi' ? `/api/files/${x.id}` : `/api/folders/${x.id}`, x.k === 'fo' ? { confirm: true } : undefined); ok++; nf += x.k === 'fi' ? 1 : r.files || 0; S.fsel.delete(x.key); }
+          catch (err) { bad.push(`${x.it.name}: ${err.message}`); }
+        }
+      } finally { S.fbusy = null; }
+      closeM();
+      toast(bad.length ? `${ok ? `${ok} elem törölve. ` : ''}Nem sikerült: ${errList(bad)}` : ok > 1 ? `${ok} elem törölve${nf ? ` (összesen ${nf} fájl)` : ''}` : 'Törölve');
+      return refresh();
+    }
     case 'fshare': { const f = fdirOf(e, id); S.fsh = { id, custom: f.acl.custom, all: f.acl.all, users: { ...f.acl.users } }; modal(fshareV); return; }
     case 'fshsave': {
       const d = S.fsh;
@@ -2192,6 +2304,9 @@ async function onAct(a, id, b, x) {
     default: return;
   }
 }
+// fájltár: a négyzetek a kattintásból tudják, hogy Shift-tel (tartomány) jelöltek-e
+document.addEventListener('click', (x) => { const c = x.target.closest && x.target.closest('input[data-fsel]'); if (c) fselClick(c.dataset.fsel, x.shiftKey, c.checked); });
+document.addEventListener('mousedown', (x) => { if (x.shiftKey && x.target.closest && x.target.closest('.fzone .fopen,.fzone .fsel,.fzone .pickcell')) x.preventDefault(); });
 document.addEventListener('click', async (x) => {
   primeAudio();
   const b = x.target.closest('[data-act]');
@@ -2242,6 +2357,7 @@ function setD(el) {
 document.addEventListener('change', async (x) => {
   const el = x.target;
   if (el.id === 'pickall') { const vis = visibleRegIds(ev()); if (el.checked) vis.forEach((i) => S.pick.add(i)); else vis.forEach((i) => S.pick.delete(i)); render(); return; }
+  if (el.id === 'fselall') { fselAll(el.checked); return; }
   if (el.id === 'fup') { const fl = [...(el.files || [])]; el.value = ''; return uploadFiles(fl); }
   if (el.id === 'qrfile') { const f = el.files && el.files[0]; el.value = ''; if (!f) return; S.scan = { k: 'warn', t: 'Beolvasás…', wait: true }; updCheck(); const code = await decodeImg(f).catch(() => null); if (code) await onScan(code); else { S.scan = { k: 'bad', t: 'Nem találtam QR-kódot', d: 'Próbáld újra közelebbről és jó fényben.' }; beep(false); if (S.tab === 'ruhatar') updCloak(); else updCheck(); } return; }
   if (el.dataset.sh !== undefined && S.fsh) {
@@ -2290,7 +2406,9 @@ document.addEventListener('input', (x) => {
   if (el.dataset.f && el.dataset.f.startsWith('mail.')) { const p = el.dataset.f.split('.'); e.mails[p[1]][p[2]] = el.value; updMailPrev(e); }
 });
 document.addEventListener('keydown', async (x) => {
-  if (x.key === 'Escape' && S.m) closeM();
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(x.target.tagName) && x.target.type !== 'checkbox';
+  if (x.key === 'Escape') { if (S.m) closeM(); else if (S.view === 'event' && S.tab === 'fajl' && S.fsel.size && !typing) { fselAll(false); return; } }
+  if ((x.ctrlKey || x.metaKey) && !x.altKey && x.key.toLowerCase() === 'a' && !S.m && S.view === 'event' && S.tab === 'fajl' && !typing && ev()) { x.preventDefault(); fselAll(true); return; }
   if (S.pv && S.m === fpreviewV && (x.key === 'ArrowLeft' || x.key === 'ArrowRight') && !/^(INPUT|TEXTAREA|SELECT|VIDEO|AUDIO)$/.test(x.target.tagName)) { const bs = document.querySelectorAll('.pva [data-act=fpv]'); if (bs.length) { x.preventDefault(); bs[x.key === 'ArrowLeft' ? 0 : 1].click(); } return; }
   if (x.key === 'Enter' && x.target.id === 'pcode') { x.preventDefault(); doPair(); return; }
   if (x.key === 'Enter' && x.target.id === 'fnin') { x.preventDefault(); $('[data-act=fnsave]')?.click(); return; }
@@ -2335,7 +2453,12 @@ document.addEventListener('pointerup', async () => {
   else tableClick(T.id);
 });
 document.addEventListener('pointercancel', () => { drag = null; });
-document.addEventListener('dragstart', (x) => { const c = x.target.closest && x.target.closest('[data-drag]'); if (c) { x.dataTransfer.setData('text/plain', c.dataset.drag); x.dataTransfer.effectAllowed = 'move'; } });
+document.addEventListener('dragstart', (x) => {
+  const c = x.target.closest && x.target.closest('[data-drag]'); if (!c) return;
+  // egy kijelölt fájlt vagy mappát húzva az összes kijelölt megy vele
+  const k = c.dataset.drag, many = /^f[io]:/.test(k) && S.fsel.has(k) && S.fsel.size > 1;
+  x.dataTransfer.setData('text/plain', many ? [...S.fsel].join(',') : k); x.dataTransfer.effectAllowed = 'move';
+});
 document.addEventListener('dragover', (x) => {
   const t = x.target.closest && x.target.closest('.tb,.tcard,.unseat'); if (!t) return;
   x.preventDefault(); t.classList.add('over');
@@ -2377,7 +2500,7 @@ document.addEventListener('drop', (x) => {
   const t = fdropAt(x), z = x.target.closest && x.target.closest('#fdrop');
   if (x.dataTransfer.files.length) { if (!t && !z) return; x.preventDefault(); uploadFiles(x.dataTransfer.files, t ? fdropDir(t) : S.fdir); return; }
   const it = x.dataTransfer.getData('text/plain');
-  if (t && /^f[io]:/.test(it)) { x.preventDefault(); fMove(it, fdropDir(t)); }
+  if (t && /^f[io]:\d+(,f[io]:\d+)*$/.test(it)) { x.preventDefault(); fMove(it.split(','), fdropDir(t)); }
 });
 // több eszközös munka: a nyitott eseményt időnként frissítjük
 setInterval(async () => {
