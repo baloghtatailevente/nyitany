@@ -1970,6 +1970,14 @@ async function boothOf(ctx) {
   if (e.anonymized || (e.features_off || []).includes('szelfi')) throw new HttpError(404, 'A szelfi-automata ennél az eseménynél ki van kapcsolva.');
   return e;
 }
+/** A /foto oldalon beírt kód: ha az egy automata kódja, megmondja, hová kell továbblépni. Szigorú próbálkozási korláttal. */
+R('POST', '/api/booth-code', 'public', async (ctx) => {
+  ctx.limit('boothcode', 10, 60_000);
+  const tok = String(ctx.body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
+  const e = tok ? await db.one('SELECT booth_token, anonymized, features_off FROM events WHERE booth_token=$1', [tok]) : null;
+  if (!e || e.anonymized || (e.features_off || []).includes('szelfi')) throw new HttpError(404, 'Ez nem az automata kódja.');
+  return { path: `/foto/${tok.slice(0, 5)}-${tok.slice(5)}` };
+});
 R('POST', '/api/booth/:token/ping', 'public', async (ctx) => {
   const e = await boothOf(ctx), b = ctx.body;
   const dev = devOf(b.dev);

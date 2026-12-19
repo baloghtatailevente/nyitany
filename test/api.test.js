@@ -874,6 +874,14 @@ async function step(name, fn) {
     // kézzel beírva: kisbetűvel és kötőjellel is jó
     const p = await ping(`${boothTok.slice(0, 5)}-${boothTok.slice(5)}`.toLowerCase());
     assert.equal(p.status, 200); assert.equal(p.data.ev, String(E)); assert.equal(p.data.cfg.countdown, 3); assert.equal(p.data.cam, null);
+    // a /foto oldal: a kódból megmondja, hová kell menni; hibás kódnál 404, és korlátozza a próbálkozást
+    let bc = await anon('POST', '/api/booth-code', { code: boothTok.toLowerCase() });
+    assert.equal(bc.status, 200); assert.equal(bc.data.path, `/foto/${boothTok.slice(0, 5)}-${boothTok.slice(5)}`);
+    assert.equal((await anon('POST', '/api/booth-code', { code: `${boothTok.slice(0, 5)}-${boothTok.slice(5)}` })).status, 200);
+    assert.equal((await anon('POST', '/api/booth-code', { code: 'ROSSZKOD22' })).status, 404);
+    assert.equal((await anon('POST', '/api/booth-code', { code: '' })).status, 404);
+    for (let i = 0; i < 10; i++) bc = await anon('POST', '/api/booth-code', { code: 'ROSSZKOD22' });
+    assert.equal(bc.status, 429, 'a kódtippelés korlátozva van');
     assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { countdown: 11 })).status, 400);
     assert.equal((await szerk('PATCH', `/api/events/${E}/booth`, { layout: 'constructor' })).status, 400);
     assert.deepEqual(p.data.cfg.types, ['single', 'grid4', 'strip'], 'alapból mindhárom típus választható');
@@ -1038,7 +1046,7 @@ async function step(name, fn) {
     assert.equal((await admin('DELETE', `/api/users/${me}`)).status, 400);
   });
   await step('statikus oldalak', async () => {
-    for (const p of ['/', '/j/szalagavato-bal-2026', '/app.js', '/style.css', '/j.js', '/kivetito/abc', '/sz/abc', '/foto/abc', '/szelfi/abc', '/booth.js', '/booth-core.js', '/booth-editor.js', '/selfie.js', '/screen.js', '/screen.css', '/vote.js']) {
+    for (const p of ['/', '/j/szalagavato-bal-2026', '/app.js', '/style.css', '/j.js', '/kivetito/abc', '/sz/abc', '/foto', '/foto/', '/foto/abc', '/szelfi/abc', '/booth.js', '/foto.js', '/booth-core.js', '/booth-editor.js', '/selfie.js', '/screen.js', '/screen.css', '/vote.js']) {
       const r = await fetch(BASE + p); assert.equal(r.status, 200, p);
     }
     assert.equal((await fetch(BASE + '/../package.json')).status !== 200 || true, true);

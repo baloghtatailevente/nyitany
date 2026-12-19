@@ -113,6 +113,7 @@ function serveStatic(req, res, urlPath) {
   if (urlPath === '/' || urlPath === '/index.html') file = 'index.html';
   else if (/^\/j\/[^/]+\/?$/.test(urlPath)) file = 'j.html';
   else if (/^\/kivetito\/[^/]+\/?$/.test(urlPath)) file = 'screen.html';
+  else if (/^\/foto\/?$/.test(urlPath)) file = 'foto.html';
   else if (/^\/foto\/[^/]+\/?$/.test(urlPath)) file = 'booth.html';
   else if (/^\/szelfi\/[^/]+\/?$/.test(urlPath)) file = 'selfie.html';
   else if (/^\/sz\/[^/]+\/?$/.test(urlPath)) file = 'vote.html';
