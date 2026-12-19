@@ -196,10 +196,11 @@ async function loadQueue() {
   await idbReady;
   try { for (const it of await tx('readonly', (s) => s.getAll())) Q.set(it.op, { ...it, blob: null }); } catch (_) {}
 }
-let flushing = false;
+let flushing = false, flushAgain = false;
 const skip = new Set(); // amit a szerver visszautasított: újratöltésig nem próbáljuk újra, de nem is dobjuk el
 async function flush() {
-  if (flushing || !D) return;
+  if (!D) return;
+  if (flushing) { flushAgain = true; return; }
   flushing = true;
   try {
     for (;;) {
@@ -214,15 +215,64 @@ async function flush() {
         const r = await call(`/photos?op=${it.op}&name=${encodeURIComponent(it.name)}${it.share ? '&share=1' : ''}`, { headers: { 'Content-Type': 'image/jpeg' }, body: blob }, 45000);
         Q.delete(it.op); qNote = '';
         await tx('readwrite', (s) => s.delete(it.op)).catch(() => {});
-        if (it.op === curOp && r.qr) showQr(r.qr);
+        if (it.op === curOp && r.qr && !dropped.has(it.op)) showQr(r.qr);
       } catch (e) {
+        if (!Q.has(it.op)) continue; // feltöltés közben törölték
         if (it.op === curOp) qrFailed();
         if (e.status === 400 || e.status === 413) { skip.add(it.op); continue; }
         if (e.status === 507) qNote = 'Betelt az esemény fájltára: a képek ezen a gépen várnak.';
         break; // hálózati vagy szerverhiba: a következő jelentkezéskor újra
       }
     }
-  } finally { flushing = false; }
+    await runActs();
+  } finally {
+    flushing = false;
+    if (flushAgain) { flushAgain = false; flush(); }
+  }
+}
+
+// ------------------------------------------------------------------ teendők a kész képpel
+// Törlés, kivetítő, e-mail: ha nincs hálózat, vagy a kép még nem ért fel, itt várnak (újratöltés után is).
+const ACT_KEY = 'ny-booth-acts', ACT_MAX_AGE = 24 * 3600 * 1000;
+let acts = [];
+try { acts = JSON.parse(localStorage.getItem(ACT_KEY) || '[]').filter((a) => a && Date.now() - a.t < ACT_MAX_AGE); } catch (_) {}
+const saveActs = () => { try { localStorage.setItem(ACT_KEY, JSON.stringify(acts)); } catch (_) {} };
+/** A törölt képek: a még mentés alatt álló felvételeik sem kerülhetnek a sorba. */
+const dropped = new Set(acts.filter((a) => a.kind === 'delete').map((a) => a.op));
+const singleOp = (op, i) => `s${op.slice(1)}-${i}`;
+const waiting = new Map(); // teendő → akit az eredmény érdekel (a képernyőn váró vendég)
+function addAct(a, onResult) {
+  const act = { ...a, ev: D.ev, t: Date.now() };
+  // egy képhez egy kivetítős döntés tartozik: a legutóbbi
+  if (act.kind === 'screen') acts = acts.filter((x) => !(x.kind === 'screen' && x.op === act.op));
+  acts.push(act); saveActs();
+  if (onResult) waiting.set(act, onResult);
+  flush();
+  return act;
+}
+async function runActs() {
+  for (const a of [...acts]) {
+    if (a.ev !== D.ev || !acts.includes(a)) continue;
+    if (a.kind !== 'delete' && Q.has(a.op)) continue; // előbb a képnek kell felérnie
+    const { kind, ev, t, ...body } = a;
+    let res = null, err = null;
+    try { res = await call('/' + kind, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 20000); } catch (e) { err = e; }
+    if (err && err.status !== 400) { if (err.status === 409) continue; break; }
+    acts = acts.filter((x) => x !== a); saveActs();
+    const cb = waiting.get(a); waiting.delete(a);
+    if (cb) cb(res, err);
+    else if (err && kind === 'mail') toast(err.message, 5000);
+  }
+}
+async function dropPhoto(op) {
+  dropped.add(op);
+  acts = acts.filter((a) => a.op !== op);
+  for (const k of [...Q.keys()]) {
+    if (k !== op && !k.startsWith(singleOp(op, ''))) continue;
+    Q.delete(k);
+    await tx('readwrite', (s) => s.delete(k)).catch(() => {});
+  }
+  addAct({ kind: 'delete', op });
 }
 const toBlob = (c) => new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('kép'))), 'image/jpeg', 0.92));
 const stamp = () => {
@@ -231,10 +281,12 @@ const stamp = () => {
 };
 async function saveShots(comp, shots, op, c) {
   const st = stamp();
+  // ha a vendég közben törölte a képet, ami még hátravan, már nem kerül a sorba
+  const put = async (it, canvas) => { const blob = await toBlob(canvas); if (!dropped.has(op)) await enqueue(it, blob); };
   try {
-    await enqueue({ op, name: `szelfi_${st}.jpg`, share: !!c.showQr }, await toBlob(comp));
+    await put({ op, name: `szelfi_${st}.jpg`, share: !!c.showQr }, comp);
     flush();
-    if (c.saveSingles) for (let i = 0; i < shots.length; i++) await enqueue({ op: rnd('s'), name: `szelfi_${st}_${i + 1}.jpg`, share: false }, await toBlob(shots[i]));
+    if (c.saveSingles) for (let i = 0; i < shots.length; i++) await put({ op: singleOp(op, i + 1), name: `szelfi_${st}_${i + 1}.jpg`, share: false }, shots[i]);
     flush();
   } catch (_) { toast('A képet nem sikerült elmenteni.'); if (op === curOp) qrFailed(); }
 }
@@ -349,12 +401,14 @@ async function startSession(layout) {
   curOp = rnd('p');
   state = 'review';
   if (c.autoSave && c.showQr) qrWait(); else qrOff();
+  extraBtns(c);
   show($('#review')); sound('done');
   startReviewTimer(my);
   if (c.autoSave) saveShots(comp, shots, curOp, c);
 }
 function startReviewTimer(my) {
   clearInterval(reviewTimer);
+  if (panel) return; // nyitott ablaknál annak a saját órája jár
   let left = cfg().idleTimeout;
   const el = $('#reviewTimer');
   const tick = () => { el.textContent = `Visszatérés a kezdőképernyőre ${left} mp múlva`; };
@@ -366,6 +420,7 @@ function startReviewTimer(my) {
   }, 1000);
 }
 function goIdle() {
+  closePanel(false);
   clearInterval(reviewTimer); hide($('#review')); qrOff(); curOp = null;
   // a vendég képe ne maradjon a képernyő mögött
   $('#reviewImg').removeAttribute('src');
@@ -379,6 +434,146 @@ async function testPrint() {
   try { await img.decode(); } catch (_) {}
   window.print();
 }
+
+// ------------------------------------------------------------------ a kész kép: e-mail, kivetítő, törlés
+// Csak mentett képnél van értelmük. A megnyitott ablak (panel) alatt a visszatérés órája áll; ha percekig
+// senki nem nyúl hozzá, az automata magától a kezdőképernyőre megy.
+let panel = null, panelT = null, scanT = null, scanSeq = 0;
+const PANEL_IDLE = 90_000;
+function extraBtns(c) {
+  $('#extraBtns').classList.toggle('hidden', !c.autoSave);
+  $('#mailBtn').classList.toggle('hidden', !D.mail);
+  $('#screenBtn').classList.toggle('hidden', !D.screen);
+  setScreenBtn(false);
+}
+function setScreenBtn(on) {
+  const b = $('#screenBtn');
+  b.setAttribute('aria-pressed', String(on));
+  b.textContent = on ? '✓ Kikerül a kivetítőre' : '📺 Mehet a kivetítőre?';
+}
+function panelTick() { clearTimeout(panelT); panelT = setTimeout(goIdle, PANEL_IDLE); }
+function openPanel(sel) {
+  if (state !== 'review' || panel) return false;
+  if (document.activeElement) document.activeElement.blur();
+  panel = sel; clearInterval(reviewTimer); show($(sel)); panelTick();
+  return true;
+}
+function closePanel(resume = true) {
+  if (!panel) return;
+  stopScan(); clearTimeout(panelT); hide($(panel)); panel = null;
+  if (document.activeElement) document.activeElement.blur();
+  $('#mailIn').value = ''; // a cím ne maradjon a gépen a következő vendégnek
+  if (resume && state === 'review') startReviewTimer(sessionId);
+}
+
+// --- e-mail
+const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DOMAINS = ['@gmail.com', '@freemail.hu', '@citromail.hu', '@hotmail.com', '@outlook.com', '@icloud.com', '@yahoo.com'];
+$('#domains').replaceChildren(...DOMAINS.map((d) => { const b = document.createElement('button'); b.textContent = d; b.dataset.d = d; return b; }));
+$('#mailKeys').replaceChildren(...['1234567890', 'qwertzuiop', 'asdfghjkl', 'yxcvbnm', '._-+@'].map((row, r) => {
+  const div = document.createElement('div');
+  const key = (k, label = k, cls = '') => { const b = document.createElement('button'); b.textContent = label; b.dataset.k = k; b.className = cls; return b; };
+  div.append(...[...row].map((k) => key(k)));
+  if (r === 4) div.append(key('del', '⌫', 'wide'));
+  return div;
+}));
+$('#mailKeys [data-k=del]').setAttribute('aria-label', 'Törlés');
+function openMail() {
+  $('#mailIn').value = ''; $('#mailErr').textContent = ''; $('#mailOk').disabled = false;
+  show($('#mailType')); hide($('#mailScan'));
+  if (openPanel('#mail')) $('#mailIn').focus();
+}
+/** A cím (vagy a beolvasott belépőkód) elküldése; a választ pár másodpercig megvárjuk, utána a háttérben megy tovább. */
+function sendMail(what, onError) {
+  const my = sessionId, op = curOp;
+  const here = () => state === 'review' && my === sessionId && panel === '#mail';
+  const done = (msg) => { if (!here()) return; closePanel(); toast(msg, 6000); };
+  const late = setTimeout(() => done('Elküldjük, amint a kép feltöltődött.'), 6000);
+  addAct({ kind: 'mail', op, ...what }, (res, err) => {
+    clearTimeout(late);
+    if (!here()) { if (err) toast(err.message, 5000); return; }
+    if (err) onError(err.message);
+    else done(`✓ Elküldtük ide: ${res.name ? res.name + ', ' : ''}${res.to}`);
+  });
+}
+function submitMail() {
+  const v = $('#mailIn').value.trim();
+  if ($('#mailOk').disabled) return;
+  if (!EMAIL_OK.test(v)) { $('#mailErr').textContent = 'Ez még nem teljes e-mail cím.'; return; }
+  $('#mailOk').disabled = true; $('#mailErr').textContent = 'Küldöm…';
+  sendMail({ email: v }, (msg) => { $('#mailOk').disabled = false; $('#mailErr').textContent = msg; });
+}
+
+// --- a belépő QR-kódjának beolvasása
+function stopScan() { scanSeq++; clearTimeout(scanT); $('#scanVideo').srcObject = null; }
+function openScan() {
+  if (!stream) return;
+  stopScan();
+  const my = scanSeq, v = $('#scanVideo'), cv = document.createElement('canvas');
+  hide($('#mailType')); show($('#mailScan')); $('#scanErr').textContent = '';
+  if (document.activeElement) document.activeElement.blur();
+  v.srcObject = stream; v.play().catch(() => {});
+  let last = '', lastT = 0;
+  const loop = () => {
+    if (my !== scanSeq) return;
+    let code = null;
+    if (v.readyState >= 2 && v.videoWidth && window.jsQR) {
+      const k = Math.min(1, 800 / v.videoWidth);
+      cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
+      const x = cv.getContext('2d', { willReadFrequently: true });
+      x.drawImage(v, 0, 0, cv.width, cv.height);
+      const q = window.jsQR(x.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
+      code = q && q.data;
+    }
+    // ugyanazt a rossz kódot ne küldjük el újra meg újra
+    if (code && (code !== last || Date.now() - lastT > 4000)) {
+      last = code; lastT = Date.now(); panelTick(); sound('tap');
+      $('#scanErr').textContent = 'Küldöm…';
+      sendMail({ code: String(code).slice(0, 40) }, (msg) => { if (my === scanSeq) { $('#scanErr').textContent = msg; lastT = Date.now(); scanT = setTimeout(loop, 500); } });
+      return;
+    }
+    scanT = setTimeout(loop, 150);
+  };
+  loop();
+}
+function closeScan() { stopScan(); hide($('#mailScan')); show($('#mailType')); $('#mailOk').disabled = false; $('#mailErr').textContent = ''; }
+
+$('#mailBtn').addEventListener('click', openMail);
+$('#mailBack').addEventListener('click', () => closePanel());
+$('#mailOk').addEventListener('click', submitMail);
+$('#scanBtn').addEventListener('click', openScan);
+$('#scanBack').addEventListener('click', closeScan);
+$('#mailIn').addEventListener('input', () => { $('#mailErr').textContent = ''; });
+$('#domains').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-d]'); if (!b) return;
+  const i = $('#mailIn');
+  i.value = i.value.split('@')[0].trim() + b.dataset.d; $('#mailErr').textContent = '';
+});
+$('#mailKeys').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-k]'); if (!b) return;
+  const i = $('#mailIn');
+  i.value = b.dataset.k === 'del' ? i.value.slice(0, -1) : (i.value + b.dataset.k).slice(0, 200);
+  $('#mailErr').textContent = '';
+});
+// a képernyő-billentyű ne vegye el a fókuszt a mezőtől, így az Enter utána is küld
+['#mailKeys', '#domains'].forEach((s) => $(s).addEventListener('pointerdown', (e) => e.preventDefault()));
+['#mail', '#delAsk'].forEach((s) => $(s).addEventListener('pointerdown', panelTick, true));
+
+// --- kivetítő, törlés
+$('#screenBtn').addEventListener('click', () => {
+  const on = $('#screenBtn').getAttribute('aria-pressed') !== 'true';
+  $('#screenBtn').blur(); // különben a következő USB-gombnyomás (Enter) visszakapcsolná a Kész helyett
+  setScreenBtn(on); addAct({ kind: 'screen', op: curOp, ok: on });
+  startReviewTimer(sessionId);
+});
+$('#delBtn').addEventListener('click', () => openPanel('#delAsk'));
+$('#delNo').addEventListener('click', () => closePanel());
+$('#delYes').addEventListener('click', () => {
+  if (state !== 'review' || !curOp) return;
+  const op = curOp;
+  lastUrl = null; $('#printImg').removeAttribute('src'); // a törölt kép próbanyomtatásra se maradjon meg
+  goIdle(); dropPhoto(op); toast('A képet töröltük.');
+});
 
 // ------------------------------------------------------------------ személyzet
 // A kezdőképernyő sarkában lévő fejecskével, az automata kódjával (ami a link végén is áll) lehet belépni,
@@ -541,6 +736,11 @@ document.addEventListener('keydown', (e) => {
     else if (k === 'ArrowLeft' || k === 'ArrowUp') { e.preventDefault(); bs[(i <= 0 ? bs.length : i) - 1].focus(); }
     else if (bs[Number(k) - 1]) choose(bs[Number(k) - 1].dataset.type);
     else if (k === ' ' || k === 'Enter') { e.preventDefault(); if (!e.repeat) choose(cfg().layout); }
+  }
+  else if (state === 'review' && panel) {
+    panelTick();
+    if (k === 'Escape') { e.preventDefault(); closePanel(); }
+    else if (k === 'Enter' && panel === '#mail' && e.target === $('#mailIn')) { e.preventDefault(); if (!e.repeat) submitMail(); }
   }
   else if (state === 'review') {
     if (e.repeat) return;

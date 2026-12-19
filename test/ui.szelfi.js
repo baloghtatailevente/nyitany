@@ -227,6 +227,106 @@ const SHOTS = process.env.SHOTS || '/tmp/shots';
   await booth.click('#doneBtn'); await booth.waitForTimeout(6000); await booth.click('#idle'); assert.equal(await booth.locator('.type').count(), 4);
   ok('saját képtípus: létrehozás, terv, választás, fotózás, törlés');
 
+  // --- a kész kép: e-mail (beírva és belépőkóddal), kivetítő, törlés
+  // az előző lépés a típusválasztót hagyta nyitva
+  if (await booth.isVisible('#chooseBack')) await booth.click('#chooseBack');
+  await booth.waitForSelector('#idle:not(.hidden)');
+  const reg = (await call('GET', '/api/events/' + eid)).regs.find((r) => r.guests[0].n === 'Szabó Eszter');
+  const shootOne = async () => {
+    await booth.click('#idle'); await booth.click('[data-type=single]');
+    await booth.waitForSelector('#qrCode img', { timeout: 30000 });
+  };
+  const selfieMails = async () => (await call('GET', '/api/events/' + eid)).sent.filter((m) => m.tpl === 'szelfi').map((m) => m.to);
+  const count0 = (await call('GET', '/api/events/' + eid)).booth.count;
+  const scr = (await call('GET', '/api/events/' + eid)).screen.token || (await call('POST', `/api/events/${eid}/screen/token`)).token;
+  await page.waitForTimeout(6000); // az automata a következő jelentkezéskor tudja meg, hogy van kivetítő
+  await shootOne();
+  await booth.screenshot({ path: `${SHOTS}/szelfi-gombok.png` });
+  await booth.click('#mailBtn'); await booth.waitForSelector('#mail:not(.hidden)');
+  for (const k of 'anna.kovacs') await booth.click(`#mailKeys [data-k="${k}"]`);
+  await booth.click('[data-d="@freemail.hu"]'); await booth.click('[data-d="@gmail.com"]');
+  assert.equal(await booth.inputValue('#mailIn'), 'anna.kovacs@gmail.com', 'a domain gomb lecseréli az előzőt');
+  await booth.screenshot({ path: `${SHOTS}/szelfi-email.png` });
+  await booth.click('#mailOk');
+  await booth.waitForSelector('#toast >> text=Elküldtük ide: an•••@gmail.com');
+  assert.ok((await selfieMails()).includes('anna.kovacs@gmail.com'));
+  assert.ok(await booth.isVisible('#review'), 'a kép képernyőjére tér vissza');
+  // beírás közben a billentyűk nem a kép képernyőjét vezérlik
+  await booth.click('#mailBtn'); assert.equal(await booth.inputValue('#mailIn'), '', 'az előző cím nem marad ott');
+  await booth.keyboard.type('p k'); await booth.keyboard.press('Enter');
+  assert.equal(await booth.textContent('#mailErr'), 'Ez még nem teljes e-mail cím.');
+  assert.ok(await booth.isVisible('#mail'));
+  ok('automata: e-mail beírt címre, domain gombokkal');
+
+  // --- a belépő QR-kódjával: a beolvasó videójára a kód képe kerül
+  await booth.click('#scanBtn'); await booth.waitForSelector('#mailScan:not(.hidden)');
+  await booth.evaluate(async (src) => {
+    const i = new Image(); i.src = src; await i.decode();
+    const c = document.createElement('canvas'); c.width = 640; c.height = 480;
+    const x = c.getContext('2d');
+    window.qrFeed = setInterval(() => { x.fillStyle = '#fff'; x.fillRect(0, 0, 640, 480); x.drawImage(i, 120, 40, 400, 400); }, 100);
+    const v = document.querySelector('#scanVideo'); v.srcObject = c.captureStream(10); await v.play();
+  }, await require('qrcode').toDataURL(reg.guests[0].code, { width: 400 }));
+  await booth.waitForSelector('#toast >> text=Elküldtük ide: Szabó Eszter, es•••@example.hu', { timeout: 15000 });
+  await booth.evaluate(() => clearInterval(window.qrFeed));
+  assert.equal((await selfieMails()).filter((x) => x === 'eszter@example.hu').length, 2);
+  ok('automata: e-mail a belépő QR-kódja alapján');
+
+  // --- kivetítő
+  await booth.click('#screenBtn');
+  assert.equal(await booth.getAttribute('#screenBtn', 'aria-pressed'), 'true');
+  await booth.screenshot({ path: `${SHOTS}/szelfi-kivetitore.png` });
+  await page.waitForTimeout(1000);
+  assert.equal((await call('GET', `/api/screen/${scr}`)).selfies.length, 1);
+  const tv = await open();
+  await tv.goto(`${BASE}/kivetito/${scr}?m=udv`);
+  await tv.waitForSelector('#ph.on img', { timeout: 20000 });
+  await tv.waitForTimeout(1500); await tv.screenshot({ path: `${SHOTS}/szelfi-tv.png` });
+  const wall = await open();
+  await wall.goto(`${BASE}/kivetito/${scr}?m=kep`);
+  await wall.waitForSelector('#ph.on img', { timeout: 10000 });
+  assert.equal(await wall.isVisible('.sc-top'), false); assert.equal(await wall.isVisible('.sc-foot'), false);
+  await wall.waitForTimeout(1500); await wall.screenshot({ path: `${SHOTS}/szelfi-fal.png` });
+  ok('kivetítő: az engedélyezett kép megjelenik az üdvözlő tévén');
+  // a kapcsoló után az Enter (USB-gomb) a Kész, nem kapcsolja vissza
+  await booth.click('#screenBtn'); await booth.click('#screenBtn');
+  await booth.keyboard.press('Enter'); await booth.waitForSelector('#idle:not(.hidden)');
+  await page.waitForTimeout(1000);
+  assert.equal((await call('GET', `/api/screen/${scr}`)).selfies.length, 1);
+  await shootOne(); await booth.click('#screenBtn');
+  await page.waitForTimeout(1000);
+
+  // --- törlés
+  await booth.click('#delBtn'); await booth.click('#delNo'); assert.ok(await booth.isVisible('#review'));
+  await booth.click('#delBtn'); await booth.screenshot({ path: `${SHOTS}/szelfi-torles.png` });
+  await booth.click('#delYes'); await booth.waitForSelector('#idle:not(.hidden)');
+  await page.waitForTimeout(2000);
+  assert.equal((await call('GET', '/api/events/' + eid)).booth.count, count0 + 1);
+  assert.equal((await call('GET', `/api/screen/${scr}`)).selfies.length, 1, 'csak a törölt kép került le');
+  await tv.close();
+  await wall.waitForTimeout(3000);
+  assert.equal(await wall.locator('#ph.on img').count(), 1, 'a megmaradt kép látszik tovább');
+  await wall.close();
+  ok('automata: a törölt kép eltűnik a fájltárból és a kivetítőről; az Enter a kapcsoló után is Kész');
+
+  // --- hálózat nélkül: a cím és a törlés is megvárja a kapcsolatot, újratöltés után is
+  await booth.route(/\/api\/booth\/[^/]+\/(photos|mail|delete)/, (r) => r.abort());
+  await booth.click('#idle'); await booth.click('[data-type=single]');
+  await booth.waitForSelector('#qrText >> text=A képet megőriztük', { timeout: 30000 });
+  await booth.click('#mailBtn'); await booth.fill('#mailIn', 'kesobb@example.hu'); await booth.click('#mailOk');
+  await booth.waitForSelector('#toast >> text=Elküldjük, amint', { timeout: 12000 });
+  await booth.evaluate(() => document.fullscreenElement && document.exitFullscreen()); await booth.waitForTimeout(500);
+  await booth.setViewportSize({ width: 800, height: 1200 });
+  await booth.screenshot({ path: `${SHOTS}/szelfi-gombok-allo.png` });
+  await booth.click('#mailBtn'); await booth.screenshot({ path: `${SHOTS}/szelfi-email-allo.png` }); await booth.click('#mailBack');
+  await booth.setViewportSize({ width: 1280, height: 800 });
+  await booth.reload(); await booth.waitForSelector('#idle:not(.hidden)');
+  await booth.unroute(/\/api\/booth\/[^/]+\/(photos|mail|delete)/);
+  for (let i = 0; i < 20 && !(await selfieMails()).includes('kesobb@example.hu'); i++) await page.waitForTimeout(1000);
+  assert.ok((await selfieMails()).includes('kesobb@example.hu'));
+  assert.equal(await booth.evaluate(() => localStorage.getItem('ny-booth-acts')), '[]', 'a cím nem marad a gépen');
+  ok('automata: hálózat nélkül beírt cím később megkapja a képet');
+
   // --- megszüntetés (a nyitott választóból is leáll)
   await page.click('[data-act=bthoff]'); await page.click('[data-act=bthoff-ok]');
   await booth.waitForSelector('#error >> text=megszűnt', { timeout: 15000 });

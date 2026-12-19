@@ -89,7 +89,7 @@ async function call(m, p, b) {
   await page.click('.railnav [data-act=tab][data-id=kivetito]');
   await page.click('[data-act=scrtok]');
   await page.waitForSelector('.scrc');
-  assert.equal(await page.locator('.scrc').count(), 3);
+  assert.equal(await page.locator('.scrc').count(), 4);
   await page.fill('[data-f="scr.msgs"]', 'Ruhatár a bejárattól balra\nVacsora 20:00-kor\nNyitótánc 21:00-kor');
   await page.locator('[data-f="scr.msgs"]').blur();
   await page.waitForSelector('.toast >> text=Üzenetek mentve');

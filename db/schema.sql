@@ -355,6 +355,17 @@ ALTER TABLE event_files ADD COLUMN IF NOT EXISTS share_token text;
 CREATE UNIQUE INDEX IF NOT EXISTS event_files_booth_op_uq ON event_files (event_id, booth_op) WHERE booth_op IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS event_files_share_uq ON event_files (share_token) WHERE share_token IS NOT NULL;
 -- A képtervekhez feltöltött hátterek, logók (nem a fájltárban, mert a tervhez tartoznak).
+-- screen_ok: a vendég az automatán engedte, hogy a képe a kivetítőre kerüljön. booth_mailed: hová küldte már el az automata
+-- (a címek lenyomata, hogy az újraküldött kérés ne menjen ki kétszer). booth_deleted: a vendég által törölt képek, hogy egy
+-- késve beérkező feltöltés se hozza vissza őket.
+ALTER TABLE event_files ADD COLUMN IF NOT EXISTS screen_ok boolean NOT NULL DEFAULT false;
+ALTER TABLE event_files ADD COLUMN IF NOT EXISTS booth_mailed text[] NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS booth_deleted (
+  event_id integer NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  op       text NOT NULL,
+  PRIMARY KEY (event_id, op)
+);
+
 CREATE TABLE IF NOT EXISTS booth_assets (
   event_id    integer NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   id          text NOT NULL,

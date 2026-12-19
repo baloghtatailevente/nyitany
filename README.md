@@ -17,9 +17,9 @@ Bálok és rendezvények jelentkezői, befizetései, ülésrendje és beléptet�
 - **Nyomtatható ülésrend**: asztalonkénti névsor pipálható oszloppal, és kitehető asztalkártyák.
 - **E-mail**: automatikus visszaigazolás, és bál előtti levél mindenkinek a saját nevével, asztalával és QR-kódjával. Minden vendégnek menő levél (visszaigazolás, bál előtti levél, várólista, szavazólap) szövege eseményenként átírható a Beállítások *E-mail sablonok* fülén, beszúrható mezőkkel (pl. {név}, {asztal}) és élő előnézettel; az *Alapszöveg visszaállítása* gomb visszahozza a gyári szöveget.
 - **Excel export** mindenről, az ülésrend külön is exportálható.
-- **Kivetítő és üdvözlő tévé**: a bejárati tévén vagy kivetítőn egy linkkel, bejelentkezés nélkül. Három nézete van: az épp belépő vendég neve és asztala a terem rajzán; egész este futó üdvözlőkép óra és váltakozó üzenetek mellett, ahol belépéskor az üdvözlés helyére áttűnik az érkező neve és asztala; és a szavazás állása élőben.
+- **Kivetítő és üdvözlő tévé**: a bejárati tévén vagy kivetítőn egy linkkel, bejelentkezés nélkül. Négy nézete van: az épp belépő vendég neve és asztala a terem rajzán; egész este futó üdvözlőkép óra és váltakozó üzenetek mellett, ahol belépéskor az üdvözlés helyére áttűnik az érkező neve és asztala; a szavazás állása élőben; és a szelfi-automata képei egymagukban.
 - **Tombola**: a felajánlott tombolatárgyak listája: mi az, ki hozta, és egy megjegyzés. Minden tárgy sorszámot kap, ami törléskor sem tolódik el. Sorsolás nincs, csak nyilvántartás. A felajánlók neve anonimizáláskor törlődik, a tárgyak megmaradnak.
-- **Szelfi-automata**: egy kamerás laptopból vagy tabletből egyetlen linkkel fotóautomata lesz. Minden beállítása és a kép terve (szövegek, matricák, logó, háttér) az adminban van. A képek az esemény fájltárának *Szelfik* mappájába kerülnek, a vendég pedig a képernyőn lévő QR-kóddal viszi el a sajátját.
+- **Szelfi-automata**: egy kamerás laptopból vagy tabletből egyetlen linkkel fotóautomata lesz. Minden beállítása és a kép terve (szövegek, matricák, logó, háttér) az adminban van. A képek az esemény fájltárának *Szelfik* mappájába kerülnek, a vendég pedig a képernyőn lévő QR-kóddal vagy e-mailben viszi el a sajátját. Amit a vendég enged, az az üdvözlő tévén is megjelenik.
 - **Szavazás**: kiírod a kérdést, és egy gombbal e-mailben kiküldöd a már bent lévő vendégeknek (vagy mindenkinek). A levélben lévő gombbal szavaznak, az eredmény élőben számolódik, és a kivetítőn is mutatható.
 - **Ruhatár**: a kabát fogasszáma a vendég QR-kódos belépőjéhez kötődik. Leadáskor és kiadáskor is a belépőt kell beolvasni, a rendszer pedig megmondja, melyik fogason van a kabát. A ruhatárosnak külön lapja és jogosultsága van.
 - **Várólista**: ha betelt az esemény vagy egy jegytípus, a jelentkezési oldalon fel lehet iratkozni a várólistára. A szervező egy gombbal veszi fel a várólistáról, ha felszabadul hely, és a vendég megkapja a QR-kódos belépőket.
@@ -90,11 +90,12 @@ A *Jelentkezések* lap *Várólista* szűrőjén látod a sort. Ha felszabadul h
 
 ## Kivetítő és üdvözlő tévé
 
-Az esemény *Kivetítő* lapján a *Kivetítő link létrehozása* gombbal három link készül:
+Az esemény *Kivetítő* lapján a *Kivetítő link létrehozása* gombbal négy link készül:
 
 - **Beléptetés**: nagy betűvel az épp belépő vendég neve és asztala, a terem rajzán kiemelve az asztalával. Ha egyszerre többen érkeznek, sorban mutatja őket.
-- **Üdvözlő tévé**: egész este futó kép az esemény nevével, órával és a lapon megadott üzenetekkel (például „Ruhatár a bejárattól balra”, „Vacsora 20:00-kor”). Belépéskor az üdvözlő szöveg elmosódva eltűnik, és a helyén néhány másodpercig az érkező neve és asztala látszik.
+- **Üdvözlő tévé**: egész este futó kép az esemény nevével, órával és a lapon megadott üzenetekkel (például „Ruhatár a bejárattól balra”, „Vacsora 20:00-kor”). Belépéskor az üdvözlő szöveg elmosódva eltűnik, és a helyén néhány másodpercig az érkező neve és asztala látszik. A köszöntővel váltakozva a szelfi-automata képei is megjelennek (a 30 legfrissebb, amire a vendég engedélyt adott; az újak mennek elsőnek).
 - **Szavazás eredménye**: a nyitott, vagy a legutóbb lezárt szavazás állása élőben, nevek nélkül.
+- **Szelfik**: csak a szelfi-automata elkészült képei, fejléc és szöveg nélkül, teljes képernyőn, 8 másodpercenként áttűnve. Azok látszanak, amelyekre a vendég az automatán rákoppintott, hogy *Mehet a kivetítőre* (a 200 legfrissebb; az újak mennek elsőnek). Amíg nincs ilyen, egy rövid felhívás látszik.
 
 **Beléptető kivetítők párosítása.** A beléptetés kivetítője megnyitáskor nagyban egy 4 jegyű kódot mutat. A beléptető a saját telefonján, a *Beléptetés* lapon a *Kivetítő párosítása* gombbal beírja a kódot, és onnantól az a kivetítő csak az ezen a telefonon beléptetett vendégeket mutatja. Így ha több bejárat vagy több beléptető van, mindegyik monitoron csak a saját vendégei jelennek meg. Egy telefonhoz több kivetítő is párosítható. Leválasztani a telefonon (ugyanott) vagy a *Kivetítő* lapon lehet; ilyenkor a kivetítő új kódot kap. Minden kivetítő lap vagy ablak külön kivetítőnek számít, akkor is, ha ugyanazon a gépen, ugyanabban a böngészőben nyitod meg: mindegyik saját kódot kap, és külön kell párosítani (a megkettőzött lap sem veszi át az eredeti párosítását). Újratöltéskor a lap párosítva marad, de ha bezárod, és újra megnyitod a linket, újra párosítani kell. A párosítás a telefon böngészőjéhez kötődik: más böngészőből vagy a böngészőadatok törlése után újra kell párosítani. Az üdvözlő tévé és a szavazás nézet továbbra is mindenkit mutat.
 
@@ -140,6 +141,14 @@ Az esemény *Fájltár* lapja úgy működik, mint egy Google Drive: mappák és
 **Képek.** A fájltár *Szelfik* mappájába kerülnek, és beleszámítanak az esemény 500 MB-os keretébe. A mappát átnevezheted, áthelyezheted, és a hozzáférését is beállíthatod. Ha elmegy a hálózat, a fotózás megy tovább: a képek a fotós gépen várnak, és maguktól felkerülnek, a QR-kód viszont ilyenkor nem jelenik meg. Amíg az admin lap várakozó képet jelez, ne töröld a böngésző adatait a fotós gépen.
 
 **Rövid cím: `/foto`.** Ha a fotós gépen a link nélkül, csak a `/foto` címet nyitod meg, az oldal bekéri az automata kódját (kis- vagy nagybetűvel, kötőjellel vagy anélkül), és átirányít az automata oldalára. A kódtippelés korlátozott (percenként 10 próba).
+
+**Amit a vendég a kész képpel tehet** (ha a képek mentése be van kapcsolva):
+
+- **Küldd el e-mailben**: beírja a címét a képernyő-billentyűzeten (a `@gmail.com`, `@freemail.hu`, `@citromail.hu` stb. egy gombbal hozzáadható), vagy a *Belépő QR-kódja* gombbal a kamera elé tartja a belépőjét. Ilyenkor a kép a belépőhöz tartozó címre megy; ha a vendégnek nincs sajátja, a foglalóéra. A címet a képernyő csak kitakarva mutatja. Egy kép legfeljebb 5 címre mehet, a levelek az E-mail lap *Elküldött levelek* listájában látszanak. A gomb csak beállított SMTP mellett jelenik meg.
+- **Mehet a kivetítőre?**: alapból nem. Ha rákoppint, a kép megjelenik az üdvözlő tévén. A gomb csak akkor látszik, ha az eseménynek van kivetítő linkje (*Kivetítő* lap).
+- **Törlés**: megerősítés után a kép (a külön mentett felvételekkel együtt) törlődik a fájltárból és a kivetítőről, és a QR-kódja is megszűnik. A már elküldött levelet nem lehet visszahívni. Az *Újra* gomb nem töröl.
+
+Hálózat nélkül mindhárom megvárja a kapcsolatot; a még el nem küldött címet a fotós gép legfeljebb egy napig őrzi. Az e-mail és a kivetítő az automata beállításainál (*Képek és megosztás*) kikapcsolható; ha a kivetítőt kapcsolod ki, a már engedélyezett képek is eltűnnek róla.
 
 **A helyszínen, az automatán is újra megmutatható a QR-kód.** A kezdőképernyő jobb alsó sarkában lévő kis fejre koppintva be kell írni az automata kódját (a link végén áll, a `/foto/` után, például `ABCDE-FGH23`; kis- vagy nagybetűvel, kötőjellel vagy anélkül is jó). Ezután megjelennek a korábbi képek, a legújabb elöl. Egy képre koppintva újra látszik a QR-kódja. Az egyes felvételek nem kerülnek ide, csak a kész képek. 90 másodperc tétlenség után, vagy a *Kilépés* gombbal az automata visszazár, és a képek eltűnnek a képernyőről. Öt hibás kód után 30 másodpercig nem lehet próbálkozni.
 

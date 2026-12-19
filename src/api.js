@@ -1008,6 +1008,7 @@ async function anonymize(eid, who) {
       if (g.name) await t.run('UPDATE audit_log SET text=replace(text, $2, $3) WHERE event_id=$1', [eid, g.name, nn]);
     }
     await t.run('DELETE FROM emails_sent WHERE event_id=$1', [eid]);
+    await t.run(`UPDATE event_files SET screen_ok=false, booth_mailed='{}' WHERE event_id=$1 AND booth_op IS NOT NULL`, [eid]);
     await t.run('DELETE FROM waitlist WHERE event_id=$1', [eid]);
     // a tombola felajánlóinak neve a naplóból is eltűnik
     for (const d of await t.q(`SELECT DISTINCT donor FROM tombola_items WHERE event_id=$1 AND donor <> ''`, [eid])) {
@@ -1252,16 +1253,33 @@ R('GET', '/api/screen/:token', 'public', async (ctx) => {
     const t0 = tables[0];
     arr.push({ id: 'proba-' + ms(e.screen_ping), n: names ? 'Próba Vendég' : null, tb: t0 ? String(t0.id) : null, table: t0 ? t0.name : null, sn: t0 && seatsOn(e) ? 1 : null, t: ms(e.screen_ping), r: 'proba', test: true });
   }
+  // a vendégek által engedélyezett legfrissebb szelfik: az üdvözlő tévén a köszöntővel váltakozva, a képek nézetben
+  // (m=kep) egymagukban; itt csak az azonosítójuk megy
+  const mode = ctx.query.get('m');
+  const selfies = (!mode || mode === 'udv' || mode === 'kep') && screenSelfiesOn(e)
+    ? (await db.q(`SELECT id FROM event_files WHERE event_id=$1 AND screen_ok AND booth_op IS NOT NULL ORDER BY id DESC LIMIT ${mode === 'kep' ? 200 : 30}`, [e.id])).map((r) => String(r.id)) : [];
   return {
+    selfies,
     name: e.name, date: isoDate(e.event_date), time: e.event_time, venue: e.venue,
     msgs: e.screen_msgs || [], names, theme: e.screen_theme, themes: e.screen_themes || [], show: Number(e.screen_show),
     room: e.room_items || null,
     tables: tables.map((t) => ({ id: String(t.id), name: t.name, shape: t.shape, seats: Number(t.seats), x: Number(t.x), y: Number(t.y) })),
-    arrivals: arr, inn: Number(cnt.inn), total: Number(cnt.total),
+    arrivals: mode === 'kep' ? [] : arr, inn: Number(cnt.inn), total: Number(cnt.total),
     poll: poll ? pollPublic(poll, await pollTally(poll.id)) : null,
     pair: pair ? { sid: pair.id, code: pair.code, by: pair.dev ? pair.dev_name : null } : null,
     now: Date.now(),
   };
+});
+
+R('GET', '/api/screen/:token/selfie/:fid', 'public', async (ctx) => {
+  ctx.limit('screenimg', 600, 60_000);
+  const e = await db.one('SELECT * FROM events WHERE screen_token=$1', [String(ctx.params.token).slice(0, 64)]);
+  const fid = Number(ctx.params.fid);
+  const f = e && screenSelfiesOn(e) && Number.isSafeInteger(fid) && fid > 0
+    ? await db.one('SELECT data FROM event_files WHERE event_id=$1 AND id=$2 AND screen_ok AND booth_op IS NOT NULL', [e.id, fid]) : null;
+  if (!f) throw notFound('kép');
+  ctx.res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': f.data.length, 'Cache-Control': 'private, max-age=600', 'X-Robots-Tag': 'noindex', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+  ctx.res.end(f.data);
 });
 
 // ---------------------------------------------------------------- tombola
@@ -1777,7 +1795,7 @@ const BOOTH_DEF = {
   // types: amiből a vendég választhat (egynél nincs választás); layout: az alapértelmezett típus
   types: ['single', 'grid4', 'strip'], layout: 'grid4', res: '1920x1080', countdown: 3, title: 'Készíts egy szelfit!', subtitle: 'Érintsd meg a képernyőt vagy nyomd meg a gombot',
   mirrorPreview: true, mirrorPhoto: false, showCancel: true, autoSave: true, saveSingles: false, showQr: true,
-  printEnabled: true, idleTimeout: 30, sound: 'kozepes', hideCursor: false, fullscreen: true,
+  printEnabled: true, mailEnabled: true, screenAsk: true, idleTimeout: 30, sound: 'kozepes', hideCursor: false, fullscreen: true,
 };
 function boothCfg(e) {
   const c = structuredClone({ ...BOOTH_DEF, custom: [], ...(e.booth_cfg || {}) }); // másolat: a hívó módosíthatja
@@ -1989,7 +2007,10 @@ R('POST', '/api/booth/:token/ping', 'public', async (ctx) => {
   const d = await db.one(`INSERT INTO booth_devices (event_id, id, cams, cam_now, pending, note) VALUES ($1,$2,$3::jsonb,$4,$5,$6)
     ON CONFLICT (event_id, id) DO UPDATE SET cams=EXCLUDED.cams, cam_now=EXCLUDED.cam_now, pending=EXCLUDED.pending, note=EXCLUDED.note, seen_at=now() RETURNING cam, print_at`,
   [e.id, dev, JSON.stringify(cams), String(b.cam || '').slice(0, 200), pending, String(b.note || '').slice(0, 300)]);
-  return { ev: String(e.id), name: e.name, cfg: boothCfg(e), designs: e.booth_designs || null, cam: d.cam, print: ms(d.print_at) };
+  const cfg = boothCfg(e);
+  // mail, screen: a vendég az elkészült képnél e-mailben is elküldheti, illetve engedheti a kivetítőre
+  return { ev: String(e.id), name: e.name, cfg, designs: e.booth_designs || null, cam: d.cam, print: ms(d.print_at),
+    mail: cfg.mailEnabled && mail.smtpConfigured(), screen: !!e.screen_token && screenSelfiesOn(e) };
 });
 R('GET', '/api/booth/:token/assets/:aid', 'public', async (ctx) => sendAsset(ctx, (await boothOf(ctx)).id));
 /** A „Szelfik” mappa; ha még nincs (vagy törölték), létrejön. A hívó az esemény sorát már zárolta. */
@@ -2014,16 +2035,93 @@ R('POST', '/api/booth/:token/photos', 'public', async (ctx) => {
     const e = await t.one('SELECT id, booth_folder_id, booth_owner_id FROM events WHERE id=$1 FOR UPDATE', [ctx.booth.id]);
     const old = await t.one('SELECT id, share_token FROM event_files WHERE event_id=$1 AND booth_op=$2', [e.id, op]);
     if (old) return old; // újraküldött kép: már megvan
+    if (await t.one('SELECT 1 AS x FROM booth_deleted WHERE event_id=$1 AND op=$2', [e.id, mainOp(op)])) return null; // a vendég közben törölte
     const used = Number((await t.one('SELECT COALESCE(SUM(size),0)::bigint AS s FROM event_files WHERE event_id=$1', [e.id])).s);
     if (used + buf.length > EVENT_FILES_MAX) throw new HttpError(507, 'Betelt az esemény fájltára (500 MB).');
     return t.one(`INSERT INTO event_files (event_id, folder_id, name, mime, size, data, uploaded_by, booth_op, share_token) VALUES ($1,$2,$3,'image/jpeg',$4,$5,$6,$7,$8) RETURNING id, share_token`,
       [e.id, await boothFolder(t, e), name, buf.length, buf, BOOTH_BY, op, share ? newToken() : null]);
   });
+  if (!f) return { deleted: true };
   // a képek egyenként nem kerülnek a naplóba: egy este több száz is készülhet
   if (!f.share_token) return { id: String(f.id) };
   const url = `${appUrl(ctx.req)}/szelfi/${f.share_token}`;
   return { id: String(f.id), url, qr: await QRCode.toDataURL(url, { margin: 2, width: 480, errorCorrectionLevel: 'M' }) };
 }, { raw: BOOTH_PHOTO_MAX, pre: async (ctx) => { ctx.booth = await boothOf(ctx); } });
+
+// --- amit a vendég az elkészült képével tehet: törlés, kivetítő, e-mail
+// Mindegyik a kép automatán kapott azonosítójával (op) kéri, amit csak az a gép ismer, amelyiken a kép készült, és
+// mindegyik megismételhető: az automata addig küldi, amíg választ nem kap (hálózat nélkül később).
+const OP_RE = /^[A-Za-z0-9_-]{8,64}$/;
+/** A külön mentett felvételek azonosítója a kész képéből származik: p<x> → s<x>-1, s<x>-2, … */
+const mainOp = (op) => { const m = /^s(.+)-\d+$/.exec(op); return m ? 'p' + m[1] : op; };
+function opOf(ctx) {
+  const op = String(ctx.body.op || '');
+  if (!OP_RE.test(op)) throw bad('Hiányzik a kép azonosítója.');
+  return op;
+}
+const wasDeleted = async (eid, op) => !!(await db.one('SELECT 1 AS x FROM booth_deleted WHERE event_id=$1 AND op=$2', [eid, op]));
+/** A kép még nem ért fel: az automata később újra kéri. */
+const notYet = () => new HttpError(409, 'A kép még nem töltődött fel.');
+R('POST', '/api/booth/:token/delete', 'public', async (ctx) => {
+  const e = await boothOf(ctx), op = opOf(ctx);
+  const singles = 's' + op.slice(1) + '-';
+  await db.tx(async (t) => {
+    await t.one('SELECT id FROM events WHERE id=$1 FOR UPDATE', [e.id]); // a feltöltéssel egy sorban
+    await t.run('INSERT INTO booth_deleted (event_id, op) VALUES ($1,$2) ON CONFLICT DO NOTHING', [e.id, op]);
+    await t.run('DELETE FROM event_files WHERE event_id=$1 AND (booth_op=$2 OR left(booth_op, $3)=$4)', [e.id, op, singles.length, singles]);
+  });
+  return { ok: true };
+});
+/** A kivetítőn mutathatók-e szelfik ennél az eseménynél. */
+const screenSelfiesOn = (e) => !e.anonymized && boothCfg(e).screenAsk && !(e.features_off || []).some((f) => f === 'szelfi' || f === 'kivetito');
+R('POST', '/api/booth/:token/screen', 'public', async (ctx) => {
+  const e = await boothOf(ctx), op = opOf(ctx);
+  const n = await db.run('UPDATE event_files SET screen_ok=$3 WHERE event_id=$1 AND booth_op=$2', [e.id, op, !!ctx.body.ok]);
+  if (!n && !(await wasDeleted(e.id, op))) throw notYet();
+  return { ok: true };
+});
+const BOOTH_MAIL_MAX = 5; // ennyi különböző címre mehet el egy kép
+const maskEmail = (s) => { const [u, d] = String(s).split('@'); return `${u.slice(0, u.length > 3 ? 2 : 1)}•••@${d}`; };
+/** A beléptető QR-kódjához tartozó cím: a vendégé, ennek híján a foglalóé (a társaknak többnyire nincs sajátjuk). */
+async function passRecipient(eid, code) {
+  const g = await db.one(`SELECT g.id, g.name, g.answers, g.registration_id FROM guests g JOIN registrations r ON r.id=g.registration_id
+    WHERE g.event_id=$1 AND g.code=$2 AND NOT r.cancelled`, [eid, String(code).toUpperCase().replace(/\s+/g, '').slice(0, 40)]);
+  if (!g) throw bad('Ez a belépő nem ehhez az eseményhez tartozik.');
+  if (g.answers && isEmail(g.answers.email)) return { guestId: g.id, name: g.name, email: g.answers.email };
+  const b = await db.one('SELECT id, name, answers FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1', [g.registration_id]);
+  if (b && b.answers && isEmail(b.answers.email)) return { guestId: b.id, name: b.name, email: b.answers.email };
+  throw bad('Ehhez a belépőhöz nincs e-mail cím. Írd be kézzel!');
+}
+R('POST', '/api/booth/:token/mail', 'public', async (ctx) => {
+  const e = await boothOf(ctx), op = opOf(ctx), b = ctx.body;
+  ctx.limit('boothmail', 40, 10 * 60_000); // egy automatának bőven elég, a levélkeretet pedig védi
+  if (!boothCfg(e).mailEnabled || !mail.smtpConfigured()) throw bad('Az e-mail küldés ki van kapcsolva.');
+  let to;
+  if (b.code !== undefined) to = await passRecipient(e.id, b.code);
+  else {
+    const email = String(b.email || '').trim();
+    if (email.length > 200 || !isEmail(email)) throw bad('Hibás e-mail cím.');
+    to = { guestId: null, name: '', email };
+  }
+  // vendégnél a neve jelenik meg, hogy lássa, a jó belépőt olvasta be; a teljes címet az automata képernyője sosem mutatja
+  const out = { ok: true, to: maskEmail(to.email), name: to.name };
+  const hash = crypto.createHash('sha256').update(to.email.toLowerCase()).digest('hex');
+  const photo = await db.tx(async (t) => {
+    const f = await t.one(`SELECT id, name, size, booth_mailed, created_at < now() - interval '1 day' AS old FROM event_files WHERE event_id=$1 AND booth_op=$2 FOR UPDATE`, [e.id, op]);
+    if (!f) return null;
+    if (f.booth_mailed.includes(hash)) return { sent: true };
+    if (f.old) throw bad('Ezt a képet innen már nem lehet elküldeni. Kérd a szervezőktől.');
+    if (f.booth_mailed.length >= BOOTH_MAIL_MAX) throw bad('Ezt a képet már túl sok címre elküldtük.');
+    const r = await t.one('UPDATE event_files SET booth_mailed=booth_mailed || $2::text, share_token=COALESCE(share_token, $3) WHERE id=$1 RETURNING share_token', [f.id, hash, newToken()]);
+    return { id: f.id, name: f.name, size: Number(f.size), url: `${appUrl(ctx.req)}/szelfi/${r.share_token}` };
+  });
+  if (!photo) { if (await wasDeleted(e.id, op)) throw bad('Ezt a képet törölték.'); throw notYet(); }
+  if (!photo.sent) {
+    const full = await db.one('SELECT *, (event_date + gdpr_days)::date AS until FROM events WHERE id=$1', [e.id]);
+    await mail.sendSelfies({ event: full, guestId: to.guestId, name: to.name, email: to.email, note: '', photos: [photo], until: full.until, sentBy: BOOTH_BY });
+  }
+  return out;
+});
 
 // --- az automata zárolt felülete: a személyzet (az automata kódjával) újra megmutathatja a korábbi képek QR-kódját.
 // A külön mentett egyes felvételek nem kellenek ide, csak a kész képek (a régieket a nevükről ismerjük fel).

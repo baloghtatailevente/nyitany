@@ -1001,6 +1001,66 @@ async function step(name, fn) {
     const q2 = await anon('POST', `/api/booth/${boothTok}/photos/${kulon.id}/share`);
     assert.equal(q2.status, 200, 'QR nélkül mentett kép most kap linket'); assert.equal((await anon('GET', '/api/selfie/' + q2.data.url.split('/szelfi/')[1])).status, 200);
   });
+  await step('automata: a vendég törli a képét, a kivetítőre engedi, e-mailben elküldi', async () => {
+    const tok = boothTok;
+    const post = (path, body, t = tok) => anon('POST', `/api/booth/${t}/${path}`, body);
+    const scr = (await admin('GET', `/api/events/${E}`)).data.screen.token || (await admin('POST', `/api/events/${E}/screen/token`)).data.token;
+    const screen = async (m = '?m=udv') => (await anon('GET', `/api/screen/${scr}${m}`)).data.selfies;
+    const p = (await ping(tok)).data; assert.equal(p.mail, true); assert.equal(p.screen, true);
+    const files = async () => (await admin('GET', `/api/events/${E}`)).data.files.filter((f) => f.selfie).length;
+
+    // kivetítő: alapból nem látszik, engedéllyel igen
+    const a = (await shoot(tok, 'paaaaaaaaaaaa')).data;
+    assert.deepEqual(await screen(), []);
+    assert.equal((await post('screen', { op: 'pnincsmegfenn', ok: true })).status, 409);
+    assert.equal((await post('screen', { op: 'paaaaaaaaaaaa', ok: true })).status, 200);
+    assert.deepEqual(await screen(), [a.id]); assert.deepEqual(await screen(''), [a.id]); assert.deepEqual(await screen('?m=kep'), [a.id]); assert.deepEqual(await screen('?m=szav'), []);
+    const img = await anon('GET', `/api/screen/${scr}/selfie/${a.id}`, undefined, { bin: true });
+    assert.equal(img.status, 200); assert.ok(img.buf.equals(JPG));
+    await admin('PATCH', `/api/events/${E}/booth`, { screenAsk: false });
+    assert.deepEqual(await screen(), []); assert.equal((await ping(tok)).data.screen, false);
+    assert.equal((await anon('GET', `/api/screen/${scr}/selfie/${a.id}`)).status, 404);
+    await admin('PATCH', `/api/events/${E}/booth`, { screenAsk: true });
+
+    // e-mail beírt címre; az újraküldött kérés nem küld még egyet
+    await mail.idle(); let n = mail.__sent.length;
+    const m1 = await post('mail', { op: 'paaaaaaaaaaaa', email: 'vendeg.anna@gmail.com' });
+    assert.equal(m1.status, 200, JSON.stringify(m1.data)); assert.equal(m1.data.to, 've•••@gmail.com');
+    await post('mail', { op: 'paaaaaaaaaaaa', email: 'Vendeg.Anna@gmail.com' });
+    await mail.idle(); assert.equal(mail.__sent.length, n + 1); assert.equal(mail.__sent[n].to.address, 'vendeg.anna@gmail.com'); assert.equal(mail.__sent[n].attachments.length, 1);
+    assert.equal((await post('mail', { op: 'paaaaaaaaaaaa', email: 'nem-cim' })).status, 400);
+    assert.equal((await post('mail', { op: 'pnincsmegfenn', email: 'x@y.hu' })).status, 409);
+
+    // belépőkóddal: a vendég címe, ennek híján a foglalóé
+    await admin('PATCH', `/api/events/${E}`, { cap: 100 });
+    const made = await admin('POST', `/api/events/${E}/registrations`, { consent: true, guests: [G('Társas Tamás', tts[0].id, { email: 'tamas@example.hu', tel: '1', menu: 'Gluténmentes' }), { name: '', ticketTypeId: tts[0].id }] });
+    assert.equal(made.status, 200, JSON.stringify(made.data));
+    const reg = (await admin('GET', `/api/events/${E}`)).data.regs.find((r) => r.id === made.data.id);
+    const booker = reg.guests[0], friend = reg.guests[1];
+    n = mail.__sent.length;
+    const m2 = await post('mail', { op: 'paaaaaaaaaaaa', code: ` ${friend.code.toLowerCase()} ` });
+    assert.equal(m2.status, 200, JSON.stringify(m2.data)); assert.equal(m2.data.name, booker.n); assert.ok(!m2.data.to.includes(booker.a.email));
+    await mail.idle(); assert.equal(mail.__sent[n].to.address, booker.a.email);
+    assert.equal((await post('mail', { op: 'paaaaaaaaaaaa', code: 'NY-NINCS' })).status, 400);
+    for (const i of [1, 2, 3]) assert.equal((await post('mail', { op: 'paaaaaaaaaaaa', email: `c${i}@example.hu` })).status, 200);
+    assert.equal((await post('mail', { op: 'paaaaaaaaaaaa', email: 'hatodik@example.hu' })).status, 400, 'legfeljebb 5 cím');
+
+    // törlés: a külön mentett felvételek is, és a későn érkező feltöltés sem hozza vissza
+    await shoot(tok, 'saaaaaaaaaaaa-1', { share: 0, name: 'szelfi_1_1.jpg' });
+    const before = await files();
+    assert.equal((await post('delete', { op: 'paaaaaaaaaaaa' })).status, 200);
+    assert.equal(await files(), before - 2);
+    assert.deepEqual(await screen(), []);
+    assert.equal((await anon('GET', `/api/selfie/${a.url.split('/').pop()}`)).status, 404);
+    for (const op of ['paaaaaaaaaaaa', 'saaaaaaaaaaaa-2']) assert.deepEqual((await shoot(tok, op)).data, { deleted: true });
+    assert.equal(await files(), before - 2);
+    assert.equal((await post('screen', { op: 'paaaaaaaaaaaa', ok: true })).status, 200);
+    assert.equal((await post('mail', { op: 'paaaaaaaaaaaa', email: 'x@y.hu' })).status, 400);
+    // ami még fel sem ért, az is törölhető előre
+    await post('delete', { op: 'pbbbbbbbbbbbbb' });
+    assert.deepEqual((await shoot(tok, 'pbbbbbbbbbbbbb')).data, { deleted: true });
+    assert.equal((await post('delete', { op: 'paaaaaaaaaaaa' }, 'ROSSZKOD22')).status, 404);
+  });
   await step('szelfi-automata: új link, kikapcsolás, másolt esemény', async () => {
     const old = boothTok;
     boothTok = (await szerk('POST', `/api/events/${E}/booth/token`)).data.token;

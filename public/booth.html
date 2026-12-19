@@ -81,6 +81,26 @@
   button.big:active { transform:scale(.96); }
   button.big.primary { background:var(--accent); }
   button.big:disabled { opacity:.6; }
+  #review .btns.extra { gap:14px; }
+  .btns.extra button.big { font-size:clamp(17px,1.6vw,24px); padding:14px 28px; }
+  button.big[aria-pressed="true"] { background:#1f7a4d; }
+
+  /* a kép elküldése e-mailben, törlése */
+  #mail, #delAsk { background:rgba(14,14,16,.98); padding:2vh 2vw; gap:2vh; overflow:auto; justify-content:safe center; }
+  #mail h2, #delAsk h2 { font-size:clamp(26px,3vw,46px); font-weight:800; }
+  #delAsk p { color:var(--muted); font-size:clamp(16px,1.6vw,24px); }
+  #mailType, #mailScan { display:flex; flex-direction:column; align-items:center; gap:1.6vh; width:min(96vw,980px); }
+  #mailIn { font:inherit; font-size:clamp(22px,3vw,40px); font-weight:700; text-align:center; width:100%; padding:10px; border-radius:14px; border:3px solid var(--line); background:#000; color:#fff; user-select:text; -webkit-user-select:text; }
+  #mailIn:focus { outline:none; border-color:var(--blue); }
+  #mailErr, #scanErr { color:var(--accent); font-size:clamp(16px,1.6vw,24px); min-height:1.4em; }
+  #domains { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
+  #domains button { font:inherit; font-size:clamp(15px,1.7vw,24px); font-weight:700; padding:1.2vh 16px; border:none; border-radius:999px; background:#2c3d63; color:#fff; cursor:pointer; }
+  #mailKeys { display:flex; flex-direction:column; gap:6px; width:100%; }
+  #mailKeys div { display:flex; gap:6px; justify-content:center; }
+  #mailKeys button { font:inherit; font-size:clamp(18px,2.2vw,30px); font-weight:700; height:clamp(40px,6.4vh,68px); flex:1 1 0; max-width:82px; min-width:0; padding:0; border:none; border-radius:10px; background:#2a2a31; color:#fff; cursor:pointer; }
+  #mailKeys button.wide { flex-grow:1.8; max-width:140px; background:#3a3a44; }
+  #mailKeys button:active, #domains button:active { filter:brightness(1.4); }
+  #scanVideo { width:min(80vw,640px); max-height:52vh; border-radius:14px; background:#000; transform:scaleX(-1); }
 
   /* személyzet: kódos belépés, korábbi képek QR-kódja */
   #staffBtn { position:absolute; right:3vmin; bottom:3vmin; width:clamp(44px,5vmin,64px); aspect-ratio:1; border-radius:50%; border:2px solid rgba(255,255,255,.35); background:rgba(0,0,0,.35); color:rgba(255,255,255,.75); display:grid; place-items:center; cursor:pointer; padding:0; }
@@ -176,12 +196,40 @@
     <img id="reviewImg" alt="Az elkészült fotó">
     <div id="qrBox" class="hidden"><div class="code" id="qrCode"></div><p id="qrText"></p></div>
   </div>
+  <div class="btns extra hidden" id="extraBtns">
+    <button id="mailBtn" class="big hidden">✉️ Küldd el e-mailben</button>
+    <button id="screenBtn" class="big hidden" aria-pressed="false">📺 Mehet a kivetítőre?</button>
+    <button id="delBtn" class="big">🗑 Törlés</button>
+  </div>
   <div class="btns">
     <button id="printBtn" class="big">🖨️ Nyomtatás</button>
     <button id="againBtn" class="big">↻ Újra</button>
     <button id="doneBtn" class="big primary">✓ Kész</button>
   </div>
   <div class="timer" id="reviewTimer"></div>
+</div>
+
+<div id="mail" class="overlay interactive hidden" role="dialog" aria-label="A kép elküldése e-mailben">
+  <h2>Hova küldjük?</h2>
+  <div id="mailType">
+    <input id="mailIn" type="text" inputmode="none" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="200" placeholder="nev@pelda.hu" aria-label="E-mail cím">
+    <p id="mailErr"></p>
+    <div id="domains"></div>
+    <div id="mailKeys"></div>
+    <div class="row"><button id="mailBack" class="big">Vissza</button><button id="scanBtn" class="big">📷 Belépő QR-kódja</button><button id="mailOk" class="big primary">Küldés</button></div>
+  </div>
+  <div id="mailScan" class="hidden">
+    <video id="scanVideo" autoplay playsinline muted></video>
+    <p>Tartsd a belépőd QR-kódját a kamera elé. A belépőhöz megadott címre küldjük a képet.</p>
+    <p id="scanErr"></p>
+    <div class="row"><button id="scanBack" class="big">‹ Inkább beírom</button></div>
+  </div>
+</div>
+
+<div id="delAsk" class="overlay interactive hidden" role="dialog" aria-label="A kép törlése">
+  <h2>Töröljük ezt a képet?</h2>
+  <p>Nem lehet visszahozni, és a QR-kódja sem fog működni.</p>
+  <div class="row"><button id="delNo" class="big">Mégsem</button><button id="delYes" class="big primary">Igen, töröljük</button></div>
 </div>
 
 <div id="error" class="overlay interactive hidden">
@@ -193,6 +241,7 @@
 <button id="cancelBtn" class="hidden">✕ Mégse</button>
 <div id="toast" style="opacity:0"></div>
 <div id="printArea"><img id="printImg" alt=""></div>
+<script src="/vendor/jsQR.js?v={{BUILD}}"></script>
 <script src="/booth-core.js?v={{BUILD}}"></script>
 <script src="/booth.js?v={{BUILD}}"></script>
 </body>

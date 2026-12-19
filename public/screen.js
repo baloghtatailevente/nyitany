@@ -1,5 +1,5 @@
 'use strict';
-/* Kivetítő: bejelentkezés nélkül, a titkos linkkel nyílik meg (/kivetito/<kód>?m=belep|udv|szav).
+/* Kivetítő: bejelentkezés nélkül, a titkos linkkel nyílik meg (/kivetito/<kód>?m=belep|udv|szav|kep).
    Két másodpercenként lekéri az állapotot; az új érkezőket sorba állítja, és egyenként mutatja. */
 {
 const $ = (s) => document.querySelector(s);
@@ -7,7 +7,7 @@ const h = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<'
 const dd = (d) => new Date(d + 'T12:00:00').toLocaleDateString('hu-HU', { year: 'numeric', month: 'long', day: 'numeric' });
 const token = decodeURIComponent(location.pathname.split('/')[2] || '');
 const qm = new URLSearchParams(location.search).get('m');
-const MODE = ['belep', 'udv', 'szav'].includes(qm) ? qm : 'udv';
+const MODE = ['belep', 'udv', 'szav', 'kep'].includes(qm) ? qm : 'udv';
 const POLL_MS = 2000;
 // ennyi ideig látszik egy érkező; ha többen várnak, rövidebb ideig, hogy a sor ne maradjon le
 // a beléptetésnél az idő a Kivetítő lapon állítható (D.show másodperc)
@@ -134,6 +134,8 @@ function mapSvg(d, tbs, seatsOf = () => []) {
 const when = (d) => `${dd(d.date)}${d.time ? ', ' + h(d.time) : ''} · ${h(d.venue)}`;
 function idleHtml() {
   const d = D;
+  // a képek nézet üresen: amíg nincs engedélyezett kép
+  if (MODE === 'kep') return `<div class="sc-idle sc-empty"><span class="kick">${h(d.name)}</span><h1>Hamarosan jönnek a képek</h1><p>Készíts egy szelfit, és engedd, hogy itt is megjelenjen.</p></div>`;
   if (unpaired()) {
     const c = String(d.pair.code || '');
     return `<div class="sc-idle sc-pair" data-k="${h(c)}"><span class="kick">Kivetítő párosítása</span><div class="pcode" aria-label="Párosító kód: ${h(c.split('').join(' '))}">${c.split('').map((x) => `<i>${h(x)}</i>`).join('')}</div><p>A beléptető telefonján: Beléptetés, Kivetítő párosítása, és írd be ezt a kódot.<br>Ezután itt csak az ő beléptetései jelennek meg.</p></div>`;
@@ -232,8 +234,48 @@ const last = {};
 function put(sel, html) { const el = $(sel); if (el && last[sel] !== html) { el.innerHTML = html; last[sel] = html; return true; } return false; }
 function clock() { const el = $('#clock'); if (el) el.textContent = new Date().toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' }); }
 let shownN = 0;
+// --- szelfik az üdvözlő tévén: a köszöntő és a képek váltják egymást; a még nem látott kép megy elsőnek.
+// Külön rétegen, hogy az üzenetek váltása ne töltse újra a képet. Érkező vendég mindig megelőzi.
+const PHOTO_MS = 8000;
+const photoUrl = (id) => `/api/screen/${encodeURIComponent(token)}/selfie/${encodeURIComponent(id)}`;
+const shownPhotos = new Set();
+let photo = null, photoAt = Date.now(), photoI = 0, photoBusy = false;
+function nextPhoto() {
+  const list = D.selfies;
+  return list.find((id) => !shownPhotos.has(id)) || list[photoI++ % list.length];
+}
+function photoTick(now) {
+  const only = MODE === 'kep'; // csak képek: köztük nincs köszöntő, a következő rögtön áttűnik a helyére
+  if ((MODE !== 'udv' && !only) || !D || !built || photoBusy) return false;
+  const list = D.selfies || [];
+  // törölt vagy visszavont kép azonnal lekerül
+  if (photo && (cur || !list.includes(photo))) { photo = null; photoAt = only ? 0 : now; $('#ph').replaceChildren(); return true; }
+  if (cur) { photoAt = now; return false; }
+  if (photo) {
+    if (now - photoAt < PHOTO_MS) return false;
+    if (!only) { photo = null; photoAt = now; return true; }
+  } else if (!only && now - photoAt < MSG_MS) return false;
+  if (!list.length) return false;
+  const id = nextPhoto(), img = new Image();
+  if (id === photo) { photoAt = now; return false; } // egyetlen kép van: marad
+  photoBusy = true; img.alt = 'Vendégünk szelfije'; img.src = photoUrl(id);
+  img.decode().then(() => {
+    photoBusy = false;
+    if (cur || !built || !(D && D.selfies.includes(id))) return;
+    photo = id; photoAt = Date.now(); shownPhotos.add(id);
+    // a régi kép az új áttűnéséig alatta marad
+    const box = $('#ph'), old = [...box.children];
+    box.append(img);
+    setTimeout(() => old.forEach((x) => x.remove()), 1000);
+    draw();
+  }, () => { photoBusy = false; shownPhotos.add(id); photoAt = Date.now(); });
+  return false;
+}
 function stage() {
   const key = cur ? cur.key : null;
+  $('#ph').classList.toggle('on', !key && !!photo);
+  $('#L0').classList.toggle('on', !key && !photo);
+  document.body.classList.toggle('guest', !!key || !!photo);
   if (key && key === shownKey && cur.items.length !== shownN) {
     // ugyanaz a társaság, újabb tag lépett be: a létszám nő a mostani képen, áttűnés nélkül
     shownN = cur.items.length; $('#L' + slot).innerHTML = guestHtml(cur); return;
@@ -242,8 +284,7 @@ function stage() {
   shownN = cur ? cur.items.length : 0;
   shownKey = key;
   if (key) { slot = slot === 'A' ? 'B' : 'A'; const el = $('#L' + slot); el.innerHTML = guestHtml(cur); void el.offsetWidth; }
-  document.body.classList.toggle('guest', !!key); // a vendég nevénél az alakzatok halványulnak, hogy ne takarjanak
-  $('#L0').classList.toggle('on', !key);
+  // a vendég nevénél (és a képnél) az alakzatok halványulnak, hogy ne takarjanak
   $('#LA').classList.toggle('on', !!key && slot === 'A');
   $('#LB').classList.toggle('on', !!key && slot === 'B');
 }
@@ -254,13 +295,13 @@ function draw() {
   if (!D) { if (offline) root.innerHTML = `${BG}<div class="sc-msg"><div><b>Nincs kapcsolat a szerverrel</b>Újrapróbálom…</div></div>`; startFlows(); return; }
   if (!built) {
     root.innerHTML = `${BG}<div class="sc"><div class="sc-top"><span class="ev" id="ev"></span><span class="clock" id="clock"></span></div>
-<div class="stage"><div class="layer on" id="L0"></div><div class="layer" id="LA"></div><div class="layer" id="LB"></div></div>
+<div class="stage"><div class="layer on" id="L0"></div><div class="layer sc-photo" id="ph"></div><div class="layer" id="LA"></div><div class="layer" id="LB"></div></div>
 <div class="sc-foot" id="foot"></div></div><div id="off"></div>`;
-    built = true; shownKey = null; for (const k of Object.keys(last)) delete last[k];
+    built = true; shownKey = null; photo = null; photoAt = Date.now(); for (const k of Object.keys(last)) delete last[k];
     startFlows();
   }
   // az esemény neve fent kicsiben, ha a nagy cím épp mást mutat
-  put('#ev', MODE === 'szav' || cur || unpaired() ? h(D.name) : '');
+  put('#ev', MODE === 'szav' || cur || photo || unpaired() ? h(D.name) : '');
   if (put('#L0', idleHtml()) || MODE === 'szav') fillBars();
   stage();
   put('#foot', footHtml());
@@ -271,7 +312,7 @@ function draw() {
 // --- adatok
 async function load() {
   try {
-    const asked = sid, q = MODE === 'belep' ? `?m=belep&sid=${encodeURIComponent(sid)}` : '';
+    const asked = sid, q = MODE === 'belep' ? `?m=belep&sid=${encodeURIComponent(sid)}` : `?m=${MODE}`;
     const r = await fetch('/api/screen/' + encodeURIComponent(token) + q, { cache: 'no-store' });
     const d = await r.json().catch(() => null);
     if (r.status === 404) { gone = (d && d.error) || 'A link megszűnt.'; D = null; draw(); return; }
@@ -287,7 +328,7 @@ async function load() {
       seen.add(k);
       // a kivetítő megnyitásakor (vagy újratöltésekor) a már korábban érkezetteket nem játsszuk le újra
       if (first && d.now - a.t > 3000) continue;
-      if (MODE === 'szav') continue; // a szavazásnál nincs üdvözlés
+      if (MODE === 'szav' || MODE === 'kep') continue; // a szavazásnál és a képeknél nincs üdvözlés
       addArrival(a);
     }
     if (seen.size > 2000) { const keep = [...seen].slice(-500); seen.clear(); keep.forEach((k) => seen.add(k)); }
@@ -304,6 +345,7 @@ function tick() {
   if (cur && now >= curUntil) { cur = null; changed = true; }
   if (!cur && queue.length && D) { cur = queue.shift(); curAt = now; curUntil = now + (queue.length ? busyMs() : showMs()); changed = true; }
   if (MODE === 'udv' && D && D.msgs.length > 1 && now - msgAt >= MSG_MS) { msgI++; msgAt = now; changed = true; }
+  if (photoTick(now)) changed = true;
   if (changed) draw(); else clock();
 }
 
@@ -315,7 +357,8 @@ async function wake() { try { if (navigator.wakeLock && document.visibilityState
 document.addEventListener('visibilitychange', wake);
 wake();
 
-document.title = { belep: 'Kivetítő: beléptetés', udv: 'Üdvözlő tévé', szav: 'Kivetítő: szavazás' }[MODE];
+document.title = { belep: 'Kivetítő: beléptetés', udv: 'Üdvözlő tévé', szav: 'Kivetítő: szavazás', kep: 'Kivetítő: képek' }[MODE];
+document.body.classList.toggle('photos', MODE === 'kep');
 (MODE === 'belep' ? pickSid() : Promise.resolve()).then(() => {
   load();
   setInterval(load, POLL_MS);
