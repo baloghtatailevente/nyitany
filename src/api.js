@@ -219,7 +219,7 @@ R('POST', '/api/events', 'admin', async (ctx) => {
        VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, 'Hozzájárulok, hogy a szervezők a megadott adataimat az esemény lebonyolításához kezeljék.'),COALESCE($8,30),$9,$10,$11,$12) RETURNING id`,
       [o.name, slug, o.event_date, o.event_time || '', o.venue, o.capacity, src ? src.gdpr_text : null, src ? src.gdpr_days : null, m.confirm_subject, m.confirm_body, m.pre_subject, m.pre_body]);
     if (src) {
-      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9, features_off=$10, mail_wait_subject=$11, mail_wait_body=$12, mail_poll_subject=$13, mail_poll_body=$14, screen_themes=$15::jsonb, screen_show=$16 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on, src.features_off || [], src.mail_wait_subject, src.mail_wait_body, src.mail_poll_subject, src.mail_poll_body, JSON.stringify(src.screen_themes || []), src.screen_show]);
+      await t.run('UPDATE events SET support_on=$2, support_name=$3, support_price=$4, room_items=$5, screen_msgs=$6::jsonb, screen_names=$7, screen_theme=$8, waitlist_on=$9, features_off=$10, mail_wait_subject=$11, mail_wait_body=$12, mail_poll_subject=$13, mail_poll_body=$14, screen_themes=$15::jsonb, screen_show=$16, mail_change_subject=$17, mail_change_body=$18 WHERE id=$1', [e.id, src.support_on, src.support_name, src.support_price, src.room_items == null ? null : JSON.stringify(src.room_items), JSON.stringify(src.screen_msgs || []), src.screen_names, src.screen_theme, src.waitlist_on, src.features_off || [], src.mail_wait_subject, src.mail_wait_body, src.mail_poll_subject, src.mail_poll_body, JSON.stringify(src.screen_themes || []), src.screen_show, src.mail_change_subject, src.mail_change_body]);
       // a szelfi-automata beállításai és képtervei is átjönnek, a link és a képek nem
       await t.run('UPDATE events SET booth_cfg=$2::jsonb, booth_designs=$3::jsonb WHERE id=$1', [e.id, JSON.stringify(src.booth_cfg || {}), src.booth_designs ? JSON.stringify(src.booth_designs) : null]);
       await t.run('INSERT INTO booth_assets (event_id, id, mime, data) SELECT $1, id, mime, data FROM booth_assets WHERE event_id=$2', [e.id, src.id]);
@@ -600,7 +600,9 @@ R('POST', '/api/registrations/:rid/payments', 'user', async (ctx) => {
     return { becamePaid: !fullyPaid(before) && fullyPaid(after) };
   });
   let email = null;
-  if (res.becamePaid && await mail.sendTemplate(rid, 'confirm', ctx.user.name))
+  // A felület kifejezetten rákérdez (notify igen/nem); e nélkül a régi viselkedés: teljes befizetéskor visszaigazolás.
+  const notify = typeof ctx.body.notify === 'boolean' ? ctx.body.notify : res.becamePaid;
+  if (notify && await mail.sendTemplate(rid, typeof ctx.body.notify === 'boolean' ? 'change' : 'confirm', ctx.user.name))
     email = (await db.one(`SELECT answers->>'email' AS email FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1`, [rid])).email;
   return { ok: true, email };
 });
@@ -612,7 +614,10 @@ R('DELETE', '/api/payments/:pid', 'user', async (ctx) => {
   await db.run('DELETE FROM payments WHERE id=$1', [pid]);
   const b = await db.one('SELECT name FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1', [p.registration_id]);
   await log(db, p.event_id, ctx.user.name, `Befizetés törölve: ${b.name}, ${ft(p.amount)}`);
-  return { ok: true };
+  let email = null;
+  if (ctx.body.notify === true && await mail.sendTemplate(p.registration_id, 'change', ctx.user.name))
+    email = (await db.one(`SELECT answers->>'email' AS email FROM guests WHERE registration_id=$1 ORDER BY pos LIMIT 1`, [p.registration_id])).email;
+  return { ok: true, email };
 });
 
 // ---------------------------------------------------------------- ülésrend

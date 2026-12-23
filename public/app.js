@@ -418,7 +418,7 @@ function payV() {
   const e = ev(), r = findR(e, S.pr), rem = Math.max(0, total(e, r) - paid(r));
   return `<h2>Befizetés rögzítése</h2><p class="sub">${h(r.guests[0].n)}, ${h(r.code)}. Hátralék: <b class="nw">${ft(rem)}</b></p>
 <div class="fg" style="margin-top:16px"><label><span>Összeg (Ft)</span><input id="pamt" type="number" min="1" step="100" inputmode="numeric" value="${rem}"></label><label><span>Fizetés módja</span><select id="pmet">${METH.map((m) => `<option>${m}</option>`).join('')}</select></label></div>
-<p class="sub" style="margin-top:10px">Ha ezzel a teljes összeg befizetésre kerül, a foglaló visszaigazoló e-mailt kap.</p>
+<label class="ck" style="margin-top:14px"><input type="checkbox" id="pnotify" checked>Küldjünk e-mailt a foglalónak, hogy módosult a foglalás</label>
 <div class="mf"><button class="ghost" data-act="${S.fromReg ? 'backreg' : 'x'}">Mégse</button><button class="btn" data-act="paysave">Rögzítés</button></div>`;
 }
 
@@ -2007,14 +2007,21 @@ async function onAct(a, id, b, x) {
       const amt = Math.round(+$('#pamt').value);
       if (!(amt > 0)) { toast('Adj meg egy pozitív összeget'); return; }
       try {
-        const r = await api('POST', `/api/registrations/${S.pr}/payments`, { amount: amt, method: $('#pmet').value });
+        const r = await api('POST', `/api/registrations/${S.pr}/payments`, { amount: amt, method: $('#pmet').value, notify: $('#pnotify').checked });
         await loadEv(); render();
         if (S.fromReg) modal(regV, true); else closeM();
-        toast('Befizetés rögzítve' + (r.email ? `, visszaigazolás megy ide: ${r.email}` : ''));
+        toast('Befizetés rögzítve' + (r.email ? `, értesítés megy ide: ${r.email}` : ''));
       } catch (err) { toast(err.message); }
       return;
     }
-    case 'paydel': await api('DELETE', `/api/payments/${id}`); await loadEv(); render(); reModal(); toast('Befizetés törölve'); return;
+    case 'paydel': S.pdel = id; modal(() => `<h2>Befizetés törlése</h2><p style="margin-top:10px">Biztosan törlöd ezt a befizetést?</p>
+<label class="ck" style="margin-top:14px"><input type="checkbox" id="pdnotify" checked>Küldjünk e-mailt a foglalónak, hogy módosult a foglalás</label>
+<div class="mf"><button class="ghost" data-act="backreg">Mégse</button><button class="danger" data-act="paydel-ok">Törlés</button></div>`); return;
+    case 'paydel-ok': {
+      const r = await api('DELETE', `/api/payments/${S.pdel}`, { notify: $('#pdnotify').checked });
+      await loadEv(); render(); modal(regV, true);
+      toast('Befizetés törölve' + (r.email ? `, értesítés megy ide: ${r.email}` : '')); return;
+    }
     case 'cancelreg': await api('POST', `/api/registrations/${S.rid}/cancel`); await loadEv(); render(); reModal(); toast('Lemondva. A helyek felszabadultak az ülésrendben.'); return;
     case 'restore': await api('POST', `/api/registrations/${S.rid}/restore`); await loadEv(); render(); reModal(); return;
     case 'resend': { const r = await api('POST', `/api/registrations/${S.rid}/resend`); toast(`Visszaigazolás megy ide: ${r.email}`); await loadEv(); return; }

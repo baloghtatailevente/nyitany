@@ -118,11 +118,20 @@ async function step(name, fn) {
     assert.equal(ev.sent[0].status, 'sent');
   });
   await step('részbefizetés, majd teljes befizetés → második visszaigazolás', async () => {
-    const n0 = mail.__sent.length;
+    const n0 = mail.__sent.length; let n;
     let r = await szerk('POST', `/api/registrations/${regA}/payments`, { amount: 10000, method: 'Készpénz' });
     assert.equal(r.data.email, null);
     r = await szerk('POST', `/api/registrations/${regA}/payments`, { amount: 12400, method: 'Átutalás' });
     assert.equal(r.data.email, 'anna@example.hu'); await mail.idle(); assert.equal(mail.__sent.length, n0 + 1);
+    // kifejezett döntés: nem kér értesítést → nem megy levél; kér → „módosult” levél megy
+    n = mail.__sent.length;
+    r = await szerk('POST', `/api/registrations/${regA}/payments`, { amount: 100, method: 'Készpénz', notify: false });
+    assert.equal(r.data.email, null); await mail.idle(); assert.equal(mail.__sent.length, n);
+    r = await szerk('POST', `/api/registrations/${regA}/payments`, { amount: 100, method: 'Készpénz', notify: true });
+    assert.equal(r.data.email, 'anna@example.hu'); await mail.idle(); assert.equal(mail.__sent.length, n + 1);
+    const pids = (await szerk('GET', `/api/events/${E}`)).data.regs.find((x) => x.id === regA).payments.slice(-2).map((p) => p.id);
+    assert.equal((await szerk('DELETE', `/api/payments/${pids[0]}`, { notify: true })).data.email, 'anna@example.hu');
+    assert.equal((await szerk('DELETE', `/api/payments/${pids[1]}`, { notify: false })).data.email, null);
     assert.equal((await szerk('POST', `/api/registrations/${regA}/payments`, { amount: -5, method: 'Készpénz' })).status, 400);
     assert.equal((await szerk('POST', `/api/registrations/${regA}/payments`, { amount: 5, method: 'Bitcoin' })).status, 400);
   });

@@ -395,3 +395,5 @@ DO $$ BEGIN
     INSERT INTO schema_flags (key) VALUES ('areas_v4');
   END IF;
 END $$;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_change_subject text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS mail_change_body text;
